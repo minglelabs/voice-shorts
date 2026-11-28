@@ -61,6 +61,11 @@
   .row time:hover { color:#fff; background:#26262b; }
   .row input { border:0; background:transparent; padding:6px 4px; border-radius:6px; }
   .row input:focus { background:#0f0f11; }
+  .trim { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:14px; }
+  .trim input { width:72px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px;
+                padding:7px 8px; font:inherit; text-align:right; }
+  .trim .btn2 { margin-left:auto; cursor:pointer; background:none; }
+  .row.cut { opacity:.3; }
   .empty { padding:18px; color:#555; font-size:13px; }
   button { margin-top:16px; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#000;
            font-family:inherit; font-size:15px; font-weight:600; cursor:pointer; }
@@ -98,6 +103,14 @@
         <img id="thumbImg" alt="썸네일 미리보기">
       </div>
 
+      <label>자르기 (초 · 썸네일 1초는 그대로 맨 앞에 남아요)</label>
+      <div class="trim">
+        앞 <input id="trimA" type="number" min="0" step="0.1"> 초
+        <span style="width:10px"></span>
+        뒤 <input id="trimB" type="number" min="0" step="0.1"> 초
+        <a class="btn2" id="trimAuto">말 시작 직전까지 앞 자르기</a>
+      </div>
+
       <label>자막 (음성 인식 결과 · 시간은 음성 기준)</label>
       <div id="subs"></div>
       <div class="hint">글자만 고치면 타이밍은 그대로 유지됩니다. 한 화면 안에서 줄을 직접 나누려면 <b>/</b>, 구절을 빼려면 내용을 비우세요. 시간을 누르면 그 위치부터 재생.</div>
@@ -118,7 +131,7 @@
 const $ = id => document.getElementById(id);
 const INTRO = 1;  // 영상 앞 썸네일 정지 화면(초)
 let jobs = [], sel = null;
-const edits = {};  // job id -> { rev, phrases, thumb } (화면에서 고친 내용)
+const edits = {};  // job id -> { rev, phrases, thumb, trim } (화면에서 고친 내용)
 
 const fmt = s => s >= 60 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.max(1, Math.round(s))}초`;
 const clock = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -170,6 +183,7 @@ function drawEditor(j) {
   $('editor').hidden = false;
   $('thumb').value = e.thumb;
   drawThumb();
+  $('trimA').value = e.trim[0] || ''; $('trimB').value = e.trim[1] || '';
   $('subs').innerHTML = '';
   if (!e.phrases) { $('subs').innerHTML = '<div class="empty">음성 인식이 끝나면 구절별 자막이 여기 표시됩니다.</div>'; return; }
   e.phrases.forEach(p => {
@@ -183,6 +197,17 @@ function drawEditor(j) {
     inp.oninput = () => { p.text = inp.value; };
     row.append(t, inp);
     $('subs').append(row);
+  });
+  markCut();
+}
+
+function markCut() {  // 잘려 나갈 구절은 흐리게
+  const j = jobs.find(x => x.id === sel), e = edits[sel];
+  if (!j || !e.phrases) return;
+  const a = e.trim[0], b = j.duration - e.trim[1];
+  [...$('subs').children].forEach((r, i) => {
+    const p = e.phrases[i];
+    r.classList.toggle('cut', p.end <= a || p.start >= b);
   });
 }
 
@@ -211,7 +236,7 @@ function refresh(force = false) {
   if (!j) { $('editor').hidden = true; drawPreview(null); return; }
   // 음성 인식 결과가 새로 나오면(또는 작업을 바꾸면) 편집 칸을 다시 채움
   if (!edits[j.id] || edits[j.id].rev !== j.rev) {
-    edits[j.id] = { rev: j.rev, phrases: j.phrases && structuredClone(j.phrases), thumb: j.thumb };
+    edits[j.id] = { rev: j.rev, phrases: j.phrases && structuredClone(j.phrases), thumb: j.thumb, trim: [...j.trim] };
     force = true;
   } else if (!edits[j.id].thumbTouched && edits[j.id].thumb !== j.thumb) {
     edits[j.id].thumb = j.thumb; force = true;
@@ -249,12 +274,13 @@ async function upload(files) {
 function seek(t) {
   const v = $('video');
   if (v.hidden) return;
-  v.currentTime = t + INTRO; v.play();
+  const cut = (jobs.find(x => x.id === sel) || { trim: [0] }).trim[0];  // 지금 영상에 적용된 앞 자르기
+  v.currentTime = Math.max(t - cut, 0) + INTRO; v.play();
 }
 $('video').ontimeupdate = () => {
   const e = edits[sel];
   if (!e || !e.phrases) return;
-  const t = $('video').currentTime - INTRO;
+  const t = $('video').currentTime - INTRO + (jobs.find(x => x.id === sel) || { trim: [0] }).trim[0];
   let cur = -1;
   e.phrases.forEach((p, i) => { if (p.start <= t) cur = i; });
   [...$('subs').children].forEach((r, i) => r.classList.toggle('on', i === cur));
@@ -264,12 +290,24 @@ $('thumb').oninput = () => {
   edits[sel].thumb = $('thumb').value; edits[sel].thumbTouched = true;
   clearTimeout(thumbTimer); thumbTimer = setTimeout(drawThumb, 250);
 };
+function setTrim() {
+  edits[sel].trim = [Math.max(+$('trimA').value || 0, 0), Math.max(+$('trimB').value || 0, 0)];
+  markCut();
+}
+$('trimA').oninput = $('trimB').oninput = setTrim;
+$('trimAuto').onclick = () => {
+  const e = edits[sel];
+  const first = e.phrases && e.phrases.find(p => p.text.trim());
+  if (!first) return;
+  $('trimA').value = Math.max(Math.floor((first.start - 0.3) * 10) / 10, 0) || '';
+  setTrim();
+};
 $('go').onclick = async () => {
   const e = edits[sel];
   $('go').disabled = true;
   await fetch(`/api/jobs/${sel}/render`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phrases: e.phrases, thumb: e.thumb }),
+    body: JSON.stringify({ phrases: e.phrases, thumb: e.thumb, trim: e.trim }),
   });
   poll();
 };

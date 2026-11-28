@@ -209,9 +209,9 @@ def audio_duration(audio):
     return float(info["format"]["duration"])
 
 
-def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=None):
+def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=None, trim=(0, 0)):
     """phrases = [{"start", "end", "text"}] (오디오 기준 초). out 에 thumbnail.png, subs.ass, short.mp4 생성.
-    on_progress(0~1): 인코딩 진행률"""
+    trim = (앞에서 자를 초, 뒤에서 자를 초). on_progress(0~1): 인코딩 진행률"""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     font = find_font(font)
@@ -221,15 +221,21 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=Non
     thumb = out / "thumbnail.png"
     make_thumbnail(thumb_lines, font, thumb)
 
-    dur = audio_duration(audio)
-    phrases = sorted((p for p in phrases if p["text"].strip()), key=lambda p: p["start"])
+    full = audio_duration(audio)
+    cut_a = min(max(trim[0], 0), full - 1)
+    cut_b = max(min(full - max(trim[1], 0), full), cut_a + 1)
+    dur = cut_b - cut_a
+    # 자른 구간 밖의 자막은 빼고, 남은 자막 시간은 자른 만큼 앞당김
+    phrases = sorted(({**p, "start": max(p["start"], cut_a) - cut_a, "end": min(p["end"], cut_b) - cut_a}
+                      for p in phrases if p["text"].strip() and p["end"] > cut_a and p["start"] < cut_b),
+                     key=lambda p: p["start"])
     ass = out / "subs.ass"
     write_ass(phrases, layout, dur, font_name, size, ass)
 
     total = INTRO + dur
     vf = (f"[0][1]overlay=eof_action=pass[v0];"
           f"[v0]ass={ass}:fontsdir={font.parent}[v];"
-          f"[2:a:0]adelay={int(INTRO * 1000)}:all=1[a]")
+          f"[2:a:0]atrim=start={cut_a:.3f}:end={cut_b:.3f},asetpts=PTS-STARTPTS,adelay={int(INTRO * 1000)}:all=1[a]")
     proc = subprocess.Popen([
         "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
