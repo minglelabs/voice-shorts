@@ -3,16 +3,18 @@
 
 실행: python app.py  (http://localhost:8000)
 """
+import io
 import json
 import queue
 import threading
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -112,6 +114,18 @@ def enqueue(job_id, task):
         work.put(job_id)
     if job["status"] not in ACTIVE:
         job["status"], job["task"] = "queued", pending[job_id]
+
+
+@app.get("/api/thumbnail")
+def thumbnail(text: str, name: str = "thumbnail", dl: bool = False):
+    """썸네일 문구 → PNG (영상 다시 만들지 않고 바로 미리보기/받기)."""
+    lines = [l.strip() for l in text.splitlines() if l.strip()] or [" "]
+    buf = io.BytesIO()
+    make_short.make_thumbnail(lines, make_short.find_font(None), buf)
+    headers = {}
+    if dl:
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}.png"
+    return Response(buf.getvalue(), media_type="image/png", headers=headers)
 
 
 @app.get("/")
