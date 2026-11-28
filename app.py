@@ -176,7 +176,7 @@ def index():
 
 @app.post("/api/jobs")
 def create_jobs(files: list[UploadFile]):
-    ids = []
+    ids, skipped = [], []
     for f in files:
         job_id = uuid.uuid4().hex[:12]
         d = JOBS / job_id
@@ -186,13 +186,15 @@ def create_jobs(files: list[UploadFile]):
         try:
             dur = make_short.audio_duration(audio)
         except Exception:
-            raise HTTPException(400, f"오디오를 읽을 수 없음: {f.filename}")
+            shutil.rmtree(d, ignore_errors=True)
+            skipped.append(f.filename)
+            continue
         jobs[job_id] = {"id": job_id, "name": f.filename, "audio": audio, "dir": d, "duration": dur,
                         "status": "queued", "task": "full", "error": None, "phrases": None, "rev": 0,
                         "thumb": "", "version": 0, "created": time.time(), "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
         enqueue(job_id, "full")
         ids.append(job_id)
-    return {"ids": ids}
+    return {"ids": ids, "skipped": skipped}
 
 
 @app.get("/api/jobs")

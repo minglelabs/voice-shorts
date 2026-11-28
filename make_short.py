@@ -200,8 +200,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 # ---------- 렌더링 ----------
 def audio_duration(audio):
-    return float(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]))
+    """소리 길이(초). 동영상 파일도 소리 트랙이 있으면 됨, 없으면 ValueError."""
+    out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                   "stream=index:format=duration", "-of", "json", str(audio)])
+    info = json.loads(out)
+    if not info.get("streams"):
+        raise ValueError(f"소리 트랙 없음: {audio}")
+    return float(info["format"]["duration"])
 
 
 def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=None):
@@ -224,7 +229,7 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=Non
     total = INTRO + dur
     vf = (f"[0][1]overlay=eof_action=pass[v0];"
           f"[v0]ass={ass}:fontsdir={font.parent}[v];"
-          f"[2]adelay={int(INTRO * 1000)}:all=1[a]")
+          f"[2:a:0]adelay={int(INTRO * 1000)}:all=1[a]")
     proc = subprocess.Popen([
         "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
@@ -232,7 +237,7 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=Non
         "-i", str(audio),
         "-filter_complex", vf, "-map", "[v]", "-map", "[a]", "-t", str(total),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
         str(out / "short.mp4"),
     ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for line in proc.stdout:
