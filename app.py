@@ -28,7 +28,7 @@ DATA = Path(os.environ.get("VOICE_SHORTS_HOME", "~/.voice-shorts")).expanduser()
 JOBS = DATA / "jobs"
 JOBS.mkdir(parents=True, exist_ok=True)
 STATS = DATA / "stats.json"
-SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version")
+SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version", "trim")
 SIZE = 92
 
 # 처리 시간 예측 계수 (M4 Pro CPU 실측 기준 초기값, 작업이 끝날 때마다 실제 값으로 보정)
@@ -108,7 +108,7 @@ def worker():
             job["status"], job["phase_start"], job["p_render"] = "render", time.time(), 0.0
             thumb_lines = [l.strip() for l in job["thumb"].splitlines() if l.strip()] or [" "]
             make_short.render(job["audio"], job["phrases"], thumb_lines, job["dir"], SIZE,
-                              on_progress=lambda p: job.update(p_render=p))
+                              on_progress=lambda p: job.update(p_render=p), trim=job["trim"])
             learn("render", max(time.time() - job["phase_start"] - K["render_base"], 0) / job["duration"])
             job["status"], job["version"] = "done", int(time.time())
         except Exception as e:
@@ -147,7 +147,7 @@ def restore():
         audio = next(d.glob("input.*"), None)
         if not audio:
             continue
-        jobs[meta["id"]] = {**meta, "audio": audio, "dir": d, "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
+        jobs[meta["id"]] = {"trim": [0, 0], **meta, "audio": audio, "dir": d, "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
         if meta["status"] not in ("done", "error"):
             meta_task = "full" if meta["phrases"] is None else "render"
             jobs[meta["id"]]["status"] = "queued"
@@ -191,7 +191,7 @@ def create_jobs(files: list[UploadFile]):
             continue
         jobs[job_id] = {"id": job_id, "name": f.filename, "audio": audio, "dir": d, "duration": dur,
                         "status": "queued", "task": "full", "error": None, "phrases": None, "rev": 0,
-                        "thumb": "", "version": 0, "created": time.time(), "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
+                        "thumb": "", "version": 0, "trim": [0, 0], "created": time.time(), "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
         enqueue(job_id, "full")
         ids.append(job_id)
     return {"ids": ids, "skipped": skipped}
@@ -214,7 +214,7 @@ def list_jobs():
         out.append({
             "id": j["id"], "name": j["name"], "duration": j["duration"], "status": j["status"],
             "task": j["task"], "error": j["error"], "progress": round(p, 4), "eta": round(rem, 1),
-            "rev": j["rev"], "phrases": j["phrases"], "thumb": j["thumb"],
+            "rev": j["rev"], "phrases": j["phrases"], "thumb": j["thumb"], "trim": j["trim"],
             "video": f"/jobs/{j['id']}/short.mp4?v={v}" if v else None,
             "thumbnail": f"/jobs/{j['id']}/thumbnail.png?v={v}" if v else None,
         })
@@ -230,6 +230,7 @@ class Phrase(BaseModel):
 class RenderReq(BaseModel):
     phrases: list[Phrase]
     thumb: str
+    trim: list[float] = [0, 0]  # (앞에서 자를 초, 뒤에서 자를 초)
 
 
 @app.post("/api/jobs/{job_id}/render")
@@ -239,6 +240,7 @@ def rerender(job_id: str, req: RenderReq):
         raise HTTPException(404, "음성 인식이 끝난 작업만 다시 만들 수 있어요")
     job["phrases"] = [p.model_dump() for p in req.phrases]
     job["thumb"] = req.thumb
+    job["trim"] = [max(float(x), 0) for x in (req.trim + [0, 0])[:2]]
     enqueue(job_id, "render")
     return {"ok": True}
 
