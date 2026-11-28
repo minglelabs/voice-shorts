@@ -27,7 +27,12 @@
   .job.sel { border-color:#8a8a92; }
   .job .top { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
   .job .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .job .dur { color:var(--muted); font-size:12.5px; flex:none; font-variant-numeric:tabular-nums; }
+  .job .dur { color:var(--muted); font-size:12.5px; flex:none; font-variant-numeric:tabular-nums; margin-left:auto; }
+  .job .top { align-items:center; }
+  .job .del { flex:none; border:0; background:none; color:#555; font-size:16px; line-height:1; padding:2px 4px; margin:0;
+              width:auto; cursor:pointer; border-radius:4px; }
+  .job .del:hover { color:#ff6b6b; background:#26262b; }
+  .job.model .del, .job.stt .del, .job.render .del { visibility:hidden; }
   .job .st { color:var(--muted); font-size:12.5px; margin-top:2px; font-variant-numeric:tabular-nums; }
   .job .st.err { color:#ff6b6b; }
   .job .st.ok { color:#7ee2a8; }
@@ -137,7 +142,7 @@ function drawQueue() {  // 카드는 한 번 만들고 내용만 갱신 (매번 
     if (!d) {
       d = document.createElement('div');
       d.dataset.id = j.id;
-      d.innerHTML = `<div class="top"><span class="name">${esc(j.name)}</span><span class="dur">${clock(j.duration)}</span></div>
+      d.innerHTML = `<div class="top"><span class="name">${esc(j.name)}</span><span class="dur">${clock(j.duration)}</span><button class="del" title="삭제">×</button></div>
         <div class="st"></div><div class="bar"><i></i></div>`;
       $('queue').append(d);
     }
@@ -147,6 +152,7 @@ function drawQueue() {  // 카드는 한 번 만들고 내용만 갱신 (매번 
     st.textContent = statusText(j);
     d.querySelector('.bar i').style.width = (j.progress * 100).toFixed(1) + '%';
   }
+  for (const d of [...$('queue').children]) if (!jobs.some(j => j.id === d.dataset.id)) d.remove();
 }
 
 let thumbTimer;
@@ -263,7 +269,19 @@ $('go').onclick = async () => {
   });
   poll();
 };
-$('queue').onclick = e => { const d = e.target.closest('.job'); if (d) select(d.dataset.id); };
+$('queue').onclick = async e => {
+  const d = e.target.closest('.job');
+  if (!d) return;
+  if (e.target.closest('.del')) {
+    const j = jobs.find(x => x.id === d.dataset.id);
+    if (!confirm(`'${j.name}' 작업을 지울까요? 영상·썸네일·음성 파일이 모두 삭제됩니다.`)) return;
+    const r = await fetch(`/api/jobs/${j.id}`, { method: 'DELETE' });
+    if (!r.ok) return alert((await r.json()).detail);
+    if (sel === j.id) sel = null;
+    return poll();
+  }
+  select(d.dataset.id);
+};
 
 const drop = $('drop');
 drop.onclick = () => $('file').click();

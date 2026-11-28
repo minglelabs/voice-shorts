@@ -5,7 +5,9 @@
 """
 import io
 import json
+import os
 import queue
+import shutil
 import threading
 import time
 import uuid
@@ -21,9 +23,12 @@ from pydantic import BaseModel
 import make_short
 
 ROOT = Path(__file__).parent
-JOBS = ROOT / "jobs"
-JOBS.mkdir(exist_ok=True)
-STATS = JOBS / "stats.json"
+# 작업 데이터는 코드 폴더와 분리해 한 곳에 보관 (서버를 다시 켜거나 다른 폴더에서 실행해도 그대로 남음)
+DATA = Path(os.environ.get("VOICE_SHORTS_HOME", "~/.voice-shorts")).expanduser()
+JOBS = DATA / "jobs"
+JOBS.mkdir(parents=True, exist_ok=True)
+STATS = DATA / "stats.json"
+SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version")
 SIZE = 92
 
 # 처리 시간 예측 계수 (M4 Pro CPU 실측 기준 초기값, 작업이 끝날 때마다 실제 값으로 보정)
@@ -42,6 +47,13 @@ ACTIVE = ("model", "stt", "render")
 def learn(key, value):
     K[key] = round(K[key] * 0.6 + value * 0.4, 4)
     STATS.write_text(json.dumps(K))
+
+
+def save(job):
+    """작업 상태를 <작업 폴더>/job.json 에 저장 (서버 재시작 시 복원용)."""
+    tmp = job["dir"] / "job.json.tmp"
+    tmp.write_text(json.dumps({k: job[k] for k in SAVED}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(job["dir"] / "job.json")
 
 
 def expected(job):
@@ -74,8 +86,11 @@ def progress(job, now):
 def worker():
     while True:
         job_id = work.get()
-        job = jobs[job_id]
-        job["task"], job["error"] = pending.pop(job_id), None
+        task = pending.pop(job_id, None)
+        job = jobs.get(job_id)
+        if not job or not task:  # 대기 중에 삭제된 작업
+            continue
+        job["task"], job["error"] = task, None
         try:
             if job["task"] == "full":
                 if not make_short._models:
@@ -89,6 +104,7 @@ def worker():
                 if not job["thumb"].strip() and job["phrases"]:  # 썸네일 문구를 안 정했으면 첫 구절로
                     job["thumb"] = "\n".join(layout.lines(job["phrases"][0]["text"]))
                 job["rev"] += 1
+                save(job)
             job["status"], job["phase_start"], job["p_render"] = "render", time.time(), 0.0
             thumb_lines = [l.strip() for l in job["thumb"].splitlines() if l.strip()] or [" "]
             make_short.render(job["audio"], job["phrases"], thumb_lines, job["dir"], SIZE,
@@ -99,6 +115,8 @@ def worker():
             job["status"], job["error"] = "error", str(e)[:300]
         if job_id in pending:  # 처리 중에 다시 만들기 요청이 들어온 경우
             job["status"] = "queued"
+        if job_id in jobs:
+            save(job)
 
 
 threading.Thread(target=worker, daemon=True).start()
@@ -114,6 +132,29 @@ def enqueue(job_id, task):
         work.put(job_id)
     if job["status"] not in ACTIVE:
         job["status"], job["task"] = "queued", pending[job_id]
+    save(job)
+
+
+def restore():
+    """저장된 작업 불러오기. 끝나지 않은 작업은 다시 큐에 넣음."""
+    metas = []
+    for f in JOBS.glob("*/job.json"):
+        try:
+            metas.append((json.loads(f.read_text(encoding="utf-8")), f.parent))
+        except Exception:
+            pass
+    for meta, d in sorted(metas, key=lambda m: m[0].get("created", 0)):
+        audio = next(d.glob("input.*"), None)
+        if not audio:
+            continue
+        jobs[meta["id"]] = {**meta, "audio": audio, "dir": d, "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
+        if meta["status"] not in ("done", "error"):
+            meta_task = "full" if meta["phrases"] is None else "render"
+            jobs[meta["id"]]["status"] = "queued"
+            enqueue(meta["id"], meta_task)
+
+
+restore()
 
 
 @app.get("/api/thumbnail")
@@ -148,7 +189,7 @@ def create_jobs(files: list[UploadFile]):
             raise HTTPException(400, f"오디오를 읽을 수 없음: {f.filename}")
         jobs[job_id] = {"id": job_id, "name": f.filename, "audio": audio, "dir": d, "duration": dur,
                         "status": "queued", "task": "full", "error": None, "phrases": None, "rev": 0,
-                        "thumb": "", "version": 0, "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
+                        "thumb": "", "version": 0, "created": time.time(), "p_stt": 0.0, "p_render": 0.0, "phase_start": 0.0}
         enqueue(job_id, "full")
         ids.append(job_id)
     return {"ids": ids}
@@ -197,6 +238,19 @@ def rerender(job_id: str, req: RenderReq):
     job["phrases"] = [p.model_dump() for p in req.phrases]
     job["thumb"] = req.thumb
     enqueue(job_id, "render")
+    return {"ok": True}
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "작업을 찾을 수 없음")
+    if job["status"] in ACTIVE:
+        raise HTTPException(409, "처리 중인 작업은 끝난 뒤에 지울 수 있어요")
+    pending.pop(job_id, None)
+    del jobs[job_id]
+    shutil.rmtree(job["dir"], ignore_errors=True)
     return {"ok": True}
 
 
