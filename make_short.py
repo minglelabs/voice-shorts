@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""녹음 파일 + 스크립트 → 검정 배경/흰 자막 9:16 쇼츠 (thumbnail.png, short.mp4)."""
+"""녹음 파일 → 음성 인식(단어 타임스탬프) → 검정 배경/흰 자막 9:16 쇼츠 (thumbnail.png, short.mp4)."""
 import argparse
-import difflib
-import math
+import json
 import re
 import subprocess
 from pathlib import Path
 
-import numpy as np
 from faster_whisper import WhisperModel
 from PIL import Image, ImageDraw, ImageFont
 
@@ -50,94 +48,116 @@ def make_thumbnail(lines, font_path, out, margin=150):
         y += h + gap
     img.save(out)
 
-
-# ---------- 스크립트 → 구절 ----------
-def split_balanced(words, n):
-    """단어 리스트를 글자 수가 비슷한 n 덩어리로 나눔."""
-    total = len(" ".join(words))
-    chunks, cur = [], []
-    for w in words:
-        cur.append(w)
-        done = len(" ".join(sum(chunks, []) + cur))
-        if len(chunks) < n - 1 and done >= total * (len(chunks) + 1) / n:
-            chunks.append(cur)
-            cur = []
-    if cur:
-        chunks.append(cur)
-    return chunks
+DEFAULT_MODEL = "large-v3-turbo"
+MARGIN_X = 90  # 자막 좌우 여백(px)
+PAUSE = 0.3  # 이보다 긴 쉼은 자연스러운 끊는 지점(초)
+NOT_END = {"필요", "중요", "요"}  # '요'로 끝나지만 문장 끝이 아닌 단어
+CONNECT = re.compile(r"(면|고|서|데|만|며|니까|게|든|는데|지만|면서),?$|,$")  # 연결 어미: 끊기 좋음
+PARTICLE = re.compile(r"(는|은|를|을|에|도|가|이|에서|으로|로)$")  # 조사: 끊어도 무난
 
 
-def two_lines(words):
-    """단어들을 최대 2줄로: 긴 줄이 가장 짧아지는 지점에서 나눔."""
-    if len(" ".join(words)) <= LINE_MAX or len(words) == 1:
-        return [" ".join(words)]
-    best = min(range(1, len(words)),
-               key=lambda k: max(len(" ".join(words[:k])), len(" ".join(words[k:]))))
-    return [" ".join(words[:best]), " ".join(words[best:])]
-
-
-def to_phrases(script, fits=lambda l: len(l) <= LINE_MAX + 1):
-    """문장/쉼표 단위로 자른 뒤, 한 화면 2줄(줄당 ~15자, 화면 폭 이내) 안에 들어오게 쪼갬. 각 구절 = 줄 리스트."""
-    phrases = []
-    for clause in re.split(r"(?<=[.?!,])\s+|\n+", script.strip()):
-        words = clause.split()
-        if not words:
-            continue
-        n = math.ceil(len(clause) / (LINE_MAX * 2))
-        while True:  # 모든 줄이 fits 를 만족할 때까지 화면 수를 늘림
-            screens = [two_lines(c) for c in split_balanced(words, n)]
-            if all(fits(l) for sc in screens for l in sc) or n >= len(words):
-                break
-            n += 1
-        phrases += screens
-    return phrases
-
-
-# ---------- 정렬 ----------
-def norm_chars(s):
-    return [c for c in s.lower() if c.isalnum()]
-
-
+# ---------- 음성 인식 ----------
 _models = {}
 
 
-def transcribe(audio, model_name="small"):
-    """음성 인식. 반환: (인식 텍스트, 글자 리스트, 글자별 시작 시각, 글자별 끝 시각)"""
+def transcribe(audio, model_name=DEFAULT_MODEL):
+    """faster-whisper 단어 타임스탬프. 반환: [{"w": 단어, "s": 시작초, "e": 끝초}]"""
     if model_name not in _models:
         _models[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segs, _ = _models[model_name].transcribe(str(audio), language="ko", word_timestamps=True)
-    text, chars, starts, ends = [], [], [], []
+    segs, _ = _models[model_name].transcribe(
+        str(audio), language="ko", word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+    words, prev = [], None
     for seg in segs:
-        text.append(seg.text.strip())
-        for w in seg.words:
-            cs = norm_chars(w.word)
-            dur = (w.end - w.start) / max(len(cs), 1)
-            for i, c in enumerate(cs):
-                chars.append(c)
-                starts.append(w.start + dur * i)
-                ends.append(w.start + dur * (i + 1))
-    return "\n".join(text), chars, starts, ends
+        text = seg.text.strip()
+        # 끝부분 무음에서 나오는 '감사합니다' 반복 같은 환각 제거: 너무 짧거나 직전과 같은 세그먼트
+        if seg.end - seg.start < 0.3 or text == prev:
+            continue
+        prev = text
+        ws = [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3)}
+              for w in seg.words if w.word.strip()]
+        if ws:
+            ws[-1]["eos"] = True  # 세그먼트 끝 = 문장 끝 후보
+        words += ws
+    return words
 
 
-def align(phrases, asr_chars, asr_s, asr_e):
-    """스크립트 글자 ↔ 인식 글자를 difflib로 매칭해 각 구절의 (시작, 끝) 시각을 구함."""
-    sc, owner = [], []
-    for pi, lines in enumerate(phrases):
-        cs = norm_chars(" ".join(lines))
-        sc += cs
-        owner += [pi] * len(cs)
-    st = np.full(len(sc), np.nan)
-    en = np.full(len(sc), np.nan)
-    sm = difflib.SequenceMatcher(None, sc, asr_chars, autojunk=False)
-    for a, b, n in sm.get_matching_blocks():
-        st[a:a + n] = asr_s[b:b + n]
-        en[a:a + n] = asr_e[b:b + n]
-    idx = np.arange(len(sc))
-    ok = ~np.isnan(st)
-    st = np.interp(idx, idx[ok], st[ok])  # 매칭 안 된 글자는 앞뒤로 보간
-    en = np.interp(idx, idx[ok], en[ok])
-    owner = np.array(owner)
-    return [(st[owner == i].min(), en[owner == i].max()) for i in range(len(phrases))]
+# ---------- 단어 → 자막 구절 ----------
+class Layout:
+    """자막 줄 나누기: 한 줄 ~15자 & 화면 폭 이내, 한 화면 최대 2줄."""
+
+    def __init__(self, font, size):
+        self.font = ImageFont.truetype(str(font), size)
+
+    def fits(self, line):
+        return len(line) <= LINE_MAX + 1 and self.font.getlength(line) <= W - 2 * MARGIN_X
+
+    def lines(self, text):
+        if "/" in text:  # 사용자가 직접 줄을 나눈 경우
+            return [l.strip() for l in text.split("/") if l.strip()]
+        words = text.split()
+        if self.fits(text) or len(words) == 1:
+            return [text]
+        def cost(k):  # 긴 줄이 짧을수록, 연결 어미/조사 뒤에서 끊을수록 좋음
+            width = max(self.font.getlength(" ".join(words[:k])), self.font.getlength(" ".join(words[k:])))
+            good = CONNECT.search(words[k - 1]) or PARTICLE.search(words[k - 1])
+            return width + (0 if good else self.font.size * 4)
+        k = min(range(1, len(words)), key=cost)
+        two = [" ".join(words[:k]), " ".join(words[k:])]
+        if all(self.fits(l) for l in two):
+            return two
+        out = [words[0]]  # 그래도 넘치면 단순 줄바꿈 (화면 3줄 이상 → group_words 가 피함)
+        for w in words[1:]:
+            if self.fits(out[-1] + " " + w):
+                out[-1] += " " + w
+            else:
+                out.append(w)
+        return out
+
+
+def is_sentence_end(w):
+    t = w["w"]
+    return bool(w.get("eos")) or t[-1] in ".?!" or t.endswith(("니다", "죠")) or (t.endswith("요") and t not in NOT_END)
+
+
+def split_sentence(ws, layout):
+    """한 문장을 화면(최대 2줄) 단위로 나눔. 화면 수는 적게, 끊는 곳은 쉼/연결 어미/조사 뒤를 선호 (DP)."""
+    def break_cost(k):
+        if k == len(ws) - 1:
+            return 0
+        w = ws[k]["w"]
+        if ws[k + 1]["s"] - ws[k]["e"] > PAUSE or CONNECT.search(w):
+            return 0
+        return 1 if PARTICLE.search(w) else 3
+
+    n = len(ws)
+    best, prev = [0.0] + [float("inf")] * n, [0] * (n + 1)
+    for j in range(1, n + 1):
+        for i in range(j - 1, -1, -1):
+            text = " ".join(x["w"] for x in ws[i:j])
+            if j - i > 1 and len(layout.lines(text)) > 2:
+                break
+            c = best[i] + 4 + break_cost(j - 1) + (2 if len(text) < 6 else 0)
+            if c < best[j]:
+                best[j], prev[j] = c, i
+    cuts, j = [], n
+    while j > 0:
+        cuts.append((prev[j], j))
+        j = prev[j]
+    return [{"start": ws[i]["s"], "end": ws[j - 1]["e"], "text": " ".join(x["w"] for x in ws[i:j])}
+            for i, j in reversed(cuts)]
+
+
+def group_words(words, layout):
+    """단어 → 문장 → 화면 단위 구절. 반환: [{"start", "end", "text"}] (오디오 기준 초)"""
+    phrases, cur = [], []
+    for w in words:
+        cur.append(w)
+        if is_sentence_end(w):
+            phrases += split_sentence(cur, layout)
+            cur = []
+    if cur:
+        phrases += split_sentence(cur, layout)
+    return phrases
 
 
 # ---------- ASS ----------
@@ -146,50 +166,49 @@ def ass_time(t):
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def write_ass(phrases, times, total, font_name, out, size):
+def write_ass(phrases, layout, duration, font_name, size, out):
     events = []
-    for i, (lines, (s, e)) in enumerate(zip(phrases, times)):
-        nxt = times[i + 1][0] if i + 1 < len(times) else None
+    for i, p in enumerate(phrases):
+        nxt = phrases[i + 1]["start"] if i + 1 < len(phrases) else None
         # 다음 구절과 간격이 짧으면 이어 붙이고, 길면 말 끝난 뒤 잠깐만 남김
-        end = nxt if nxt is not None and nxt - e < 0.8 else min(e + 0.4, total - INTRO)
-        text = r"\N".join(l.replace("{", "(").replace("}", ")") for l in lines)
-        events.append(f"Dialogue: 0,{ass_time(s + INTRO)},{ass_time(end + INTRO)},Main,,0,0,0,,{text}")
+        end = nxt if nxt is not None and nxt - p["end"] < 0.8 else min(p["end"] + 0.4, duration)
+        text = r"\N".join(l.replace("{", "(").replace("}", ")") for l in layout.lines(p["text"]))
+        events.append(f"Dialogue: 0,{ass_time(p['start'] + INTRO)},{ass_time(end + INTRO)},Main,,0,0,0,,{text}")
     out.write_text(f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
 PlayResY: {H}
-WrapStyle: 0
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,{font_name},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,90,90,0,1
+Style: Main,{font_name},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,{MARGIN_X},{MARGIN_X},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """ + "\n".join(events) + "\n", encoding="utf-8")
 
 
-def render(audio, script, thumb_lines, out, asr, size=92, font=None):
-    """asr = transcribe() 결과. out 폴더에 thumbnail.png, subs.ass, short.mp4 생성. 반환: [(시작, 끝, 줄들)]"""
+# ---------- 렌더링 ----------
+def render(audio, phrases, thumb_lines, out, size=92, font=None):
+    """phrases = [{"start", "end", "text"}] (오디오 기준 초). out 에 thumbnail.png, subs.ass, short.mp4 생성."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     font = find_font(font)
     font_name = ImageFont.truetype(str(font), 10).getname()[0]
+    layout = Layout(font, size)
 
     thumb = out / "thumbnail.png"
     make_thumbnail(thumb_lines, font, thumb)
 
-    sub_font = ImageFont.truetype(str(font), size)
-    phrases = to_phrases(script, lambda l: len(l) <= LINE_MAX + 1 and sub_font.getlength(l) <= W - 2 * 90)
-    times = align(phrases, *asr[1:])
-
     dur = float(subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]))
-    total = INTRO + dur
+    phrases = sorted((p for p in phrases if p["text"].strip()), key=lambda p: p["start"])
     ass = out / "subs.ass"
-    write_ass(phrases, times, total, font_name, ass, size)
+    write_ass(phrases, layout, dur, font_name, size, ass)
 
+    total = INTRO + dur
     vf = (f"[0][1]overlay=eof_action=pass[v0];"
           f"[v0]ass={ass}:fontsdir={font.parent}[v];"
           f"[2]adelay={int(INTRO * 1000)}:all=1[a]")
@@ -203,30 +222,33 @@ def render(audio, script, thumb_lines, out, asr, size=92, font=None):
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
         str(out / "short.mp4"),
     ], check=True)
-    return [(s + INTRO, e + INTRO, lines) for lines, (s, e) in zip(phrases, times)]
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("audio", nargs="?", default="voice.m4a")
-    ap.add_argument("--script", default="script.txt", help="실제로 말한 최종 스크립트 (자막 원문)")
+    ap.add_argument("--subs", help="수정한 subs.json 으로 다시 렌더링 (음성 인식 생략)")
     ap.add_argument("--thumb", default="AI에 대체될까|불안하다면", help="썸네일 문구, 줄바꿈은 |")
     ap.add_argument("--out", default="out")
-    ap.add_argument("--model", default="small", help="faster-whisper 모델 (small 이상 권장)")
+    ap.add_argument("--model", default=DEFAULT_MODEL, help="faster-whisper 모델")
     ap.add_argument("--font", help="볼드 한글 폰트 파일 경로")
     ap.add_argument("--size", type=int, default=92, help="자막 글자 크기(px)")
     a = ap.parse_args()
 
-    for f in (a.audio, a.script):
-        if not Path(f).exists():
-            raise SystemExit(f"파일 없음: {f}")
-    print(f"음성 인식 중 ({a.model})...")
-    asr = transcribe(a.audio, a.model)
-    script = Path(a.script).read_text(encoding="utf-8")
-    timeline = render(a.audio, script, a.thumb.split("|"), a.out, asr, a.size, a.font)
-    for s, e, lines in timeline:
-        print(f"{s:6.2f}–{e:6.2f}  {' / '.join(lines)}")
-    print(f"완료: {a.out}/thumbnail.png, {a.out}/short.mp4")
+    if not Path(a.audio).exists():
+        raise SystemExit(f"파일 없음: {a.audio}")
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if a.subs:
+        phrases = json.loads(Path(a.subs).read_text(encoding="utf-8"))
+    else:
+        print(f"음성 인식 중 ({a.model})...")
+        phrases = group_words(transcribe(a.audio, a.model), Layout(find_font(a.font), a.size))
+        (out / "subs.json").write_text(json.dumps(phrases, ensure_ascii=False, indent=1), encoding="utf-8")
+    for p in phrases:
+        print(f"{p['start'] + INTRO:6.2f}–{p['end'] + INTRO:6.2f}  {p['text']}")
+    render(a.audio, phrases, a.thumb.split("|"), out, a.size, a.font)
+    print(f"완료: {out}/short.mp4, {out}/thumbnail.png (자막 수정: {out}/subs.json 고친 뒤 --subs 로 다시 실행)")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""웹 UI: 음성 파일 업로드 → 음성 인식 → 자막 스크립트 확인/수정 → 쇼츠 영상 생성.
+"""웹 UI: 음성 파일 업로드 → 음성 인식(단어 타임스탬프) → 자막 구절 확인/수정 → 쇼츠 영상 생성.
 
 실행: python app.py  (http://localhost:8000)
 """
@@ -19,10 +19,9 @@ import make_short
 ROOT = Path(__file__).parent
 JOBS = ROOT / "jobs"
 JOBS.mkdir(exist_ok=True)
-MODEL = "small"
 
 app = FastAPI()
-jobs = {}  # id -> {"audio": Path, "asr": transcribe 결과}
+jobs = {}  # id -> 업로드한 음성 파일 경로
 lock = threading.Lock()  # 무거운 작업(음성 인식/렌더링)은 한 번에 하나씩
 
 
@@ -40,37 +39,37 @@ def transcribe(file: UploadFile):
     audio.write_bytes(file.file.read())
     with lock:
         try:
-            asr = make_short.transcribe(audio, MODEL)
+            words = make_short.transcribe(audio)
         except Exception as e:
             raise HTTPException(400, f"음성 인식 실패: {e}")
-    jobs[job_id] = {"audio": audio, "asr": asr}
-    return {"id": job_id, "text": asr[0]}
+    jobs[job_id] = audio
+    layout = make_short.Layout(make_short.find_font(None), 92)
+    return {"id": job_id, "phrases": make_short.group_words(words, layout)}
+
+
+class Phrase(BaseModel):
+    start: float
+    end: float
+    text: str
 
 
 class RenderReq(BaseModel):
     id: str
-    script: str
+    phrases: list[Phrase]
     thumb: str
     size: int = 92
 
 
 @app.post("/api/render")
 def render(req: RenderReq):
-    job = jobs.get(req.id)
-    if not job:
+    audio = jobs.get(req.id)
+    if not audio:
         raise HTTPException(404, "작업을 찾을 수 없음. 음성 파일을 다시 올려주세요")
-    if not req.script.strip():
-        raise HTTPException(400, "스크립트가 비어 있음")
     thumb_lines = [l.strip() for l in req.thumb.splitlines() if l.strip()] or [" "]
     with lock:
-        timeline = make_short.render(job["audio"], req.script, thumb_lines,
-                                     JOBS / req.id, job["asr"], req.size)
+        make_short.render(audio, [p.model_dump() for p in req.phrases], thumb_lines, JOBS / req.id, req.size)
     v = int(time.time())
-    return {
-        "video": f"/jobs/{req.id}/short.mp4?v={v}",
-        "thumbnail": f"/jobs/{req.id}/thumbnail.png?v={v}",
-        "timeline": [{"start": s, "end": e, "text": " / ".join(l)} for s, e, l in timeline],
-    }
+    return {"video": f"/jobs/{req.id}/short.mp4?v={v}", "thumbnail": f"/jobs/{req.id}/thumbnail.png?v={v}"}
 
 
 app.mount("/jobs", StaticFiles(directory=JOBS), name="jobs")

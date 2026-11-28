@@ -19,12 +19,23 @@
   #drop.over { border-color:var(--accent); background:#1d1d20; }
   #drop b { display:block; font-size:16px; margin-bottom:4px; }
   #drop span { color:var(--muted); font-size:13px; }
-  textarea { width:100%; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px;
-             padding:12px; font:inherit; resize:vertical; }
-  textarea:focus { outline:none; border-color:#55555c; }
-  #script { min-height:300px; }
+  textarea, input[type=text] { width:100%; background:var(--panel); color:var(--text); border:1px solid var(--line);
+             border-radius:10px; padding:10px 12px; font:inherit; }
+  textarea { resize:vertical; }
+  textarea:focus, input:focus { outline:none; border-color:#55555c; }
   #thumb { height:64px; }
   .hint { color:var(--muted); font-size:12px; margin-top:6px; }
+  #subs { border:1px solid var(--line); border-radius:10px; background:var(--panel); max-height:52vh; overflow:auto; }
+  #subs:empty::before { content:"음성 파일을 올리면 음성 인식 결과가 구절별로 여기 표시됩니다."; display:block; padding:18px;
+                        color:#555; font-size:13px; }
+  .row { display:flex; align-items:center; gap:8px; padding:4px 8px 4px 4px; border-bottom:1px solid #1e1e21; }
+  .row:last-child { border-bottom:0; }
+  .row.on { background:#1f1f23; }
+  .row time { flex:none; width:62px; padding:6px; border-radius:6px; color:var(--muted); font-size:12.5px;
+              font-variant-numeric:tabular-nums; cursor:pointer; text-align:right; }
+  .row time:hover { color:#fff; background:#26262b; }
+  .row input { border:0; background:transparent; padding:6px 4px; border-radius:6px; }
+  .row input:focus { background:#0f0f11; }
   button { margin-top:18px; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#000;
            font-family:inherit; font-size:15px; font-weight:600; cursor:pointer; }
   button:disabled { opacity:.35; cursor:default; }
@@ -40,11 +51,7 @@
   .dl a { flex:1; text-align:center; padding:9px; border:1px solid var(--line); border-radius:8px; color:var(--text);
           text-decoration:none; font-size:13px; }
   .dl a:hover { border-color:#666; }
-  #timeline { margin-top:16px; max-height:260px; overflow:auto; font-size:12.5px; border-top:1px solid var(--line); }
-  #timeline div { padding:6px 2px; border-bottom:1px solid #1e1e21; cursor:pointer; display:flex; gap:10px; }
-  #timeline div:hover { color:#fff; }
-  #timeline time { color:var(--muted); font-variant-numeric:tabular-nums; flex:none; width:44px; }
-  @media (max-width:820px) { main { grid-template-columns:1fr; } }
+  @media (max-width:820px) { main { grid-template-columns:1fr; } aside { position:static; } }
 </style>
 </head>
 <body>
@@ -62,9 +69,9 @@
     <textarea id="thumb">AI에 대체될까
 불안하다면</textarea>
 
-    <label for="script">자막 스크립트</label>
-    <textarea id="script" placeholder="비워두면 음성 인식 결과가 채워집니다. 미리 대본을 붙여넣으면 그 텍스트가 자막으로 쓰입니다."></textarea>
-    <div class="hint">자막 글자는 이 텍스트를 그대로 씁니다. 음성 인식은 타이밍 맞추는 데만 써요. 마침표·쉼표·줄바꿈에서 화면이 바뀝니다.</div>
+    <label>자막 (음성 인식 결과 · 시간은 음성 기준)</label>
+    <div id="subs"></div>
+    <div class="hint">글자만 고치면 타이밍은 그대로 유지됩니다. 한 화면 안에서 줄을 직접 나누려면 <b>/</b> 를 넣으세요. 내용을 비우면 그 구절은 빠집니다. 시간을 누르면 그 위치부터 재생.</div>
 
     <button id="go" disabled>영상 만들기</button>
     <div id="status"></div>
@@ -77,13 +84,13 @@
       <a id="dlVideo" download="short.mp4">short.mp4 받기</a>
       <a id="dlThumb" download="thumbnail.png">thumbnail.png 받기</a>
     </div>
-    <div id="timeline"></div>
   </aside>
 </main>
 
 <script>
 const $ = id => document.getElementById(id);
-let jobId = null, busy = false;
+const INTRO = 1;  // 영상 앞 썸네일 정지 화면(초)
+let jobId = null, phrases = [], busy = false;
 
 function status(msg, { spin = false, err = false } = {}) {
   $('status').className = err ? 'err' : '';
@@ -98,16 +105,46 @@ async function api(url, opts) {
   return j;
 }
 
+function drawSubs() {
+  $('subs').innerHTML = '';
+  phrases.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const t = document.createElement('time');
+    t.textContent = p.start.toFixed(1) + 's';
+    t.title = `${p.start.toFixed(2)}–${p.end.toFixed(2)}s`;
+    t.onclick = () => seek(p.start);
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.value = p.text;
+    inp.oninput = () => { p.text = inp.value; };
+    row.append(t, inp);
+    $('subs').append(row);
+  });
+}
+
+function seek(t) {
+  const v = $('video');
+  if (v.hidden) return;
+  v.currentTime = t + INTRO; v.play();
+}
+
+$('video').ontimeupdate = () => {
+  const t = $('video').currentTime - INTRO;
+  let cur = -1;
+  phrases.forEach((p, i) => { if (p.start <= t) cur = i; });
+  [...$('subs').children].forEach((r, i) => r.classList.toggle('on', i === cur));
+};
+
 async function upload(file) {
   if (busy || !file) return;
   $('fname').textContent = file.name;
   setBusy(true); jobId = null;
-  status('음성 인식 중… (1분 녹음 기준 수십 초)', { spin: true });
+  status('음성 인식 중… (처음 한 번은 모델 다운로드로 몇 분 걸릴 수 있어요)', { spin: true });
   try {
     const fd = new FormData(); fd.append('file', file);
     const j = await api('/api/transcribe', { method: 'POST', body: fd });
-    jobId = j.id;
-    if (!$('script').value.trim()) $('script').value = j.text;
+    jobId = j.id; phrases = j.phrases;
+    drawSubs();
     await render();
   } catch (e) { status(e.message, { err: true }); setBusy(false); }
 }
@@ -119,14 +156,12 @@ async function render() {
   try {
     const j = await api('/api/render', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: jobId, script: $('script').value, thumb: $('thumb').value }),
+      body: JSON.stringify({ id: jobId, phrases, thumb: $('thumb').value }),
     });
     $('ph').hidden = true;
     $('video').hidden = false; $('video').src = j.video;
     $('dl').hidden = false; $('dlVideo').href = j.video; $('dlThumb').href = j.thumbnail;
-    $('timeline').innerHTML = j.timeline.map(p =>
-      `<div data-t="${p.start}"><time>${p.start.toFixed(1)}s</time><span>${p.text.replace(/</g, '&lt;')}</span></div>`).join('');
-    status(`완료 (${((Date.now() - t0) / 1000).toFixed(0)}초). 스크립트를 고치고 다시 만들 수 있어요.`);
+    status(`완료 (${((Date.now() - t0) / 1000).toFixed(0)}초). 자막을 고치고 다시 만들 수 있어요.`);
     $('go').textContent = '다시 만들기';
   } catch (e) { status(e.message, { err: true }); }
   setBusy(false);
@@ -141,10 +176,6 @@ drop.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => e.preventDefault());
 $('go').onclick = render;
-$('timeline').onclick = e => {
-  const d = e.target.closest('[data-t]');
-  if (d) { $('video').currentTime = +d.dataset.t; $('video').play(); }
-};
 </script>
 </body>
 </html>
