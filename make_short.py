@@ -175,6 +175,9 @@ def main():
     ap.add_argument("--size", type=int, default=92, help="자막 글자 크기(px)")
     a = ap.parse_args()
 
+    for f in (a.audio, a.script):
+        if not Path(f).exists():
+            raise SystemExit(f"파일 없음: {f}")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     font = find_font(a.font)
