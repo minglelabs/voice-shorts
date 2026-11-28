@@ -237,6 +237,9 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=Non
         "-i", str(audio),
         "-filter_complex", vf, "-map", "[v]", "-map", "[a]", "-t", str(total),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
+        # 휴대폰 편집기(유튜브 앱 등) 호환: 1초마다 키프레임, B프레임 없음, 최소 비트레이트 보장
+        "-profile:v", "high", "-level", "4.1", "-bf", "0", "-g", str(FPS), "-keyint_min", str(FPS),
+        "-sc_threshold", "0", "-x264-params", "vbv-maxrate=8000:vbv-bufsize=16000", "-tag:v", "avc1",
         "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
         str(out / "short.mp4"),
     ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
