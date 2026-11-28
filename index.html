@@ -10,24 +10,38 @@
   [hidden] { display:none !important; }
   body { margin:0; background:var(--bg); color:var(--text);
          font:15px/1.5 "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif; }
-  main { max-width:1100px; margin:0 auto; padding:32px 24px; display:grid; grid-template-columns:1fr 380px; gap:28px; }
+  main { max-width:1140px; margin:0 auto; padding:32px 24px; display:grid; grid-template-columns:1fr 360px; gap:28px; }
   h1 { grid-column:1/-1; margin:0; font-size:22px; }
   h1 small { color:var(--muted); font-weight:400; font-size:14px; margin-left:8px; }
-  label { display:block; font-size:13px; color:var(--muted); margin:18px 0 6px; }
-  #drop { border:1.5px dashed var(--line); border-radius:12px; padding:28px; text-align:center; cursor:pointer;
+  label { display:block; font-size:13px; color:var(--muted); margin:20px 0 6px; }
+  #drop { border:1.5px dashed var(--line); border-radius:12px; padding:24px; text-align:center; cursor:pointer;
           background:var(--panel); transition:border-color .15s, background .15s; }
   #drop.over { border-color:var(--accent); background:#1d1d20; }
-  #drop b { display:block; font-size:16px; margin-bottom:4px; }
+  #drop b { display:block; font-size:16px; margin-bottom:2px; }
   #drop span { color:var(--muted); font-size:13px; }
+
+  /* 작업 큐 */
+  #queue { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+  .job { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; }
+  .job:hover { border-color:#3a3a40; }
+  .job.sel { border-color:#8a8a92; }
+  .job .top { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
+  .job .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .job .dur { color:var(--muted); font-size:12.5px; flex:none; font-variant-numeric:tabular-nums; }
+  .job .st { color:var(--muted); font-size:12.5px; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .job .st.err { color:#ff6b6b; }
+  .job .st.ok { color:#7ee2a8; }
+  .bar { height:4px; background:#26262b; border-radius:2px; margin-top:8px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:#fff; border-radius:2px; transition:width .5s linear; }
+  .job.done .bar, .job.error .bar { display:none; }
+
   textarea, input[type=text] { width:100%; background:var(--panel); color:var(--text); border:1px solid var(--line);
              border-radius:10px; padding:10px 12px; font:inherit; }
   textarea { resize:vertical; }
   textarea:focus, input:focus { outline:none; border-color:#55555c; }
   #thumb { height:64px; }
   .hint { color:var(--muted); font-size:12px; margin-top:6px; }
-  #subs { border:1px solid var(--line); border-radius:10px; background:var(--panel); max-height:52vh; overflow:auto; }
-  #subs:empty::before { content:"음성 파일을 올리면 음성 인식 결과가 구절별로 여기 표시됩니다."; display:block; padding:18px;
-                        color:#555; font-size:13px; }
+  #subs { border:1px solid var(--line); border-radius:10px; background:var(--panel); max-height:46vh; overflow:auto; }
   .row { display:flex; align-items:center; gap:8px; padding:4px 8px 4px 4px; border-bottom:1px solid #1e1e21; }
   .row:last-child { border-bottom:0; }
   .row.on { background:#1f1f23; }
@@ -36,17 +50,14 @@
   .row time:hover { color:#fff; background:#26262b; }
   .row input { border:0; background:transparent; padding:6px 4px; border-radius:6px; }
   .row input:focus { background:#0f0f11; }
-  button { margin-top:18px; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#000;
+  .empty { padding:18px; color:#555; font-size:13px; }
+  button { margin-top:16px; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#000;
            font-family:inherit; font-size:15px; font-weight:600; cursor:pointer; }
   button:disabled { opacity:.35; cursor:default; }
-  #status { margin-top:12px; min-height:22px; color:var(--muted); font-size:13px; }
-  #status.err { color:#ff6b6b; }
-  .spin { display:inline-block; width:12px; height:12px; border:2px solid #555; border-top-color:#fff; border-radius:50%;
-          animation:r .8s linear infinite; vertical-align:-2px; margin-right:6px; }
-  @keyframes r { to { transform:rotate(360deg); } }
+
   aside { position:sticky; top:24px; align-self:start; }
   aside video, aside .ph { width:100%; aspect-ratio:9/16; border-radius:12px; background:#000; border:1px solid var(--line); display:block; }
-  aside .ph { display:flex; align-items:center; justify-content:center; color:#444; font-size:13px; }
+  aside .ph { display:flex; align-items:center; justify-content:center; color:#444; font-size:13px; text-align:center; padding:20px; }
   .dl { display:flex; gap:8px; margin-top:12px; }
   .dl a { flex:1; text-align:center; padding:9px; border:1px solid var(--line); border-radius:8px; color:var(--text);
           text-decoration:none; font-size:13px; }
@@ -61,28 +72,28 @@
   <section>
     <div id="drop">
       <b>음성 파일을 끌어다 놓거나 클릭해서 선택</b>
-      <span id="fname">m4a, mp3, wav 등</span>
-      <input id="file" type="file" accept="audio/*,.m4a" hidden>
+      <span>여러 개를 한 번에 올리면 순서대로 만들어요 · 작업 중에도 계속 추가 가능</span>
+      <input id="file" type="file" accept="audio/*,.m4a" multiple hidden>
     </div>
+    <div id="queue"></div>
 
-    <label for="thumb">썸네일 문구 (줄바꿈 = 줄 나눔)</label>
-    <textarea id="thumb">AI에 대체될까
-불안하다면</textarea>
+    <div id="editor" hidden>
+      <label for="thumb">썸네일 문구 (줄바꿈 = 줄 나눔 · 영상 첫 1초에도 들어감)</label>
+      <textarea id="thumb"></textarea>
 
-    <label>자막 (음성 인식 결과 · 시간은 음성 기준)</label>
-    <div id="subs"></div>
-    <div class="hint">글자만 고치면 타이밍은 그대로 유지됩니다. 한 화면 안에서 줄을 직접 나누려면 <b>/</b> 를 넣으세요. 내용을 비우면 그 구절은 빠집니다. 시간을 누르면 그 위치부터 재생.</div>
-
-    <button id="go" disabled>영상 만들기</button>
-    <div id="status"></div>
+      <label>자막 (음성 인식 결과 · 시간은 음성 기준)</label>
+      <div id="subs"></div>
+      <div class="hint">글자만 고치면 타이밍은 그대로 유지됩니다. 한 화면 안에서 줄을 직접 나누려면 <b>/</b>, 구절을 빼려면 내용을 비우세요. 시간을 누르면 그 위치부터 재생.</div>
+      <button id="go" disabled>수정한 내용으로 다시 만들기</button>
+    </div>
   </section>
 
   <aside>
     <div class="ph" id="ph">미리보기</div>
     <video id="video" controls playsinline hidden></video>
     <div class="dl" id="dl" hidden>
-      <a id="dlVideo" download="short.mp4">short.mp4 받기</a>
-      <a id="dlThumb" download="thumbnail.png">thumbnail.png 받기</a>
+      <a id="dlVideo">short.mp4 받기</a>
+      <a id="dlThumb">thumbnail.png 받기</a>
     </div>
   </aside>
 </main>
@@ -90,29 +101,54 @@
 <script>
 const $ = id => document.getElementById(id);
 const INTRO = 1;  // 영상 앞 썸네일 정지 화면(초)
-let jobId = null, phrases = [], busy = false;
+let jobs = [], sel = null;
+const edits = {};  // job id -> { rev, phrases, thumb } (화면에서 고친 내용)
 
-function status(msg, { spin = false, err = false } = {}) {
-  $('status').className = err ? 'err' : '';
-  $('status').innerHTML = (spin ? '<span class="spin"></span>' : '') + msg;
+const fmt = s => s >= 60 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.max(1, Math.round(s))}초`;
+const clock = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function statusText(j) {
+  const pct = Math.floor(j.progress * 100);
+  switch (j.status) {
+    case 'queued': return `대기 중 · 약 ${fmt(j.eta)} 후 완료 예상`;
+    case 'model': return '음성 인식 모델 준비 중 (처음 한 번은 다운로드로 몇 분 걸려요)';
+    case 'stt': return `음성 인식 중 ${pct}% · 약 ${fmt(j.eta)} 남음`;
+    case 'render': return `영상 만드는 중 ${pct}% · 약 ${fmt(j.eta)} 남음`;
+    case 'done': return '완료';
+    case 'error': return '오류: ' + j.error;
+  }
 }
-function setBusy(b) { busy = b; $('go').disabled = b || !jobId; }
 
-async function api(url, opts) {
-  const r = await fetch(url, opts);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || r.statusText);
-  return j;
+function drawQueue() {  // 카드는 한 번 만들고 내용만 갱신 (매번 새로 그리면 클릭이 씹힘)
+  for (const j of jobs) {
+    let d = $('queue').querySelector(`[data-id="${j.id}"]`);
+    if (!d) {
+      d = document.createElement('div');
+      d.dataset.id = j.id;
+      d.innerHTML = `<div class="top"><span class="name">${esc(j.name)}</span><span class="dur">${clock(j.duration)}</span></div>
+        <div class="st"></div><div class="bar"><i></i></div>`;
+      $('queue').append(d);
+    }
+    d.className = `job ${j.status} ${j.id === sel ? 'sel' : ''}`;
+    const st = d.querySelector('.st');
+    st.className = 'st ' + (j.status === 'error' ? 'err' : j.status === 'done' ? 'ok' : '');
+    st.textContent = statusText(j);
+    d.querySelector('.bar i').style.width = (j.progress * 100).toFixed(1) + '%';
+  }
 }
 
-function drawSubs() {
+function drawEditor(j) {
+  const e = edits[j.id];
+  $('editor').hidden = false;
+  $('thumb').value = e.thumb;
   $('subs').innerHTML = '';
-  phrases.forEach((p, i) => {
+  if (!e.phrases) { $('subs').innerHTML = '<div class="empty">음성 인식이 끝나면 구절별 자막이 여기 표시됩니다.</div>'; return; }
+  e.phrases.forEach(p => {
     const row = document.createElement('div');
     row.className = 'row';
     const t = document.createElement('time');
     t.textContent = p.start.toFixed(1) + 's';
-    t.title = `${p.start.toFixed(2)}–${p.end.toFixed(2)}s`;
     t.onclick = () => seek(p.start);
     const inp = document.createElement('input');
     inp.type = 'text'; inp.value = p.text;
@@ -122,60 +158,97 @@ function drawSubs() {
   });
 }
 
+function drawPreview(j) {
+  const v = $('video');
+  if (!j || !j.video) {
+    $('ph').hidden = false; v.hidden = true; $('dl').hidden = true;
+    $('ph').textContent = j ? '영상이 만들어지면 여기서 미리 볼 수 있어요' : '미리보기';
+    if (!v.paused) v.pause();
+    return;
+  }
+  $('ph').hidden = true; v.hidden = false; $('dl').hidden = false;
+  if (!v.src.endsWith(j.video)) { v.src = j.video; v.poster = j.thumbnail; }
+  const base = j.name.replace(/\.[^.]+$/, '');
+  $('dlVideo').href = j.video; $('dlVideo').download = base + '.mp4';
+  $('dlThumb').href = j.thumbnail; $('dlThumb').download = base + '_thumbnail.png';
+}
+
+function select(id) {
+  sel = id;
+  refresh(true);
+}
+
+function refresh(force = false) {
+  drawQueue();
+  const j = jobs.find(x => x.id === sel);
+  if (!j) { $('editor').hidden = true; drawPreview(null); return; }
+  // 음성 인식 결과가 새로 나오면(또는 작업을 바꾸면) 편집 칸을 다시 채움
+  if (!edits[j.id] || edits[j.id].rev !== j.rev) {
+    edits[j.id] = { rev: j.rev, phrases: j.phrases && structuredClone(j.phrases), thumb: j.thumb };
+    force = true;
+  } else if (!edits[j.id].thumbTouched && edits[j.id].thumb !== j.thumb) {
+    edits[j.id].thumb = j.thumb; force = true;
+  }
+  if (force) drawEditor(j);
+  $('go').disabled = !j.phrases || !['done', 'error'].includes(j.status);
+  drawPreview(j);
+}
+
+async function poll() {
+  try {
+    jobs = await fetch('/api/jobs').then(r => r.json());
+    refresh();
+  } catch {}
+}
+setInterval(poll, 500);
+poll();
+
+async function upload(files) {
+  files = [...files].filter(f => f.type.startsWith('audio') || /\.(m4a|mp3|wav|aac|flac|ogg|webm)$/i.test(f.name));
+  if (!files.length) return;
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  const r = await fetch('/api/jobs', { method: 'POST', body: fd });
+  const j = await r.json();
+  if (!r.ok) return alert(j.detail || '업로드 실패');
+  if (!sel) sel = j.ids[0];
+  poll();
+}
+
 function seek(t) {
   const v = $('video');
   if (v.hidden) return;
   v.currentTime = t + INTRO; v.play();
 }
-
 $('video').ontimeupdate = () => {
+  const e = edits[sel];
+  if (!e || !e.phrases) return;
   const t = $('video').currentTime - INTRO;
   let cur = -1;
-  phrases.forEach((p, i) => { if (p.start <= t) cur = i; });
+  e.phrases.forEach((p, i) => { if (p.start <= t) cur = i; });
   [...$('subs').children].forEach((r, i) => r.classList.toggle('on', i === cur));
 };
 
-async function upload(file) {
-  if (busy || !file) return;
-  $('fname').textContent = file.name;
-  setBusy(true); jobId = null;
-  status('음성 인식 중… (처음 한 번은 모델 다운로드로 몇 분 걸릴 수 있어요)', { spin: true });
-  try {
-    const fd = new FormData(); fd.append('file', file);
-    const j = await api('/api/transcribe', { method: 'POST', body: fd });
-    jobId = j.id; phrases = j.phrases;
-    drawSubs();
-    await render();
-  } catch (e) { status(e.message, { err: true }); setBusy(false); }
-}
-
-async function render() {
-  setBusy(true);
-  status('영상 만드는 중…', { spin: true });
-  const t0 = Date.now();
-  try {
-    const j = await api('/api/render', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: jobId, phrases, thumb: $('thumb').value }),
-    });
-    $('ph').hidden = true;
-    $('video').hidden = false; $('video').src = j.video;
-    $('dl').hidden = false; $('dlVideo').href = j.video; $('dlThumb').href = j.thumbnail;
-    status(`완료 (${((Date.now() - t0) / 1000).toFixed(0)}초). 자막을 고치고 다시 만들 수 있어요.`);
-    $('go').textContent = '다시 만들기';
-  } catch (e) { status(e.message, { err: true }); }
-  setBusy(false);
-}
+$('thumb').oninput = () => { edits[sel].thumb = $('thumb').value; edits[sel].thumbTouched = true; };
+$('go').onclick = async () => {
+  const e = edits[sel];
+  $('go').disabled = true;
+  await fetch(`/api/jobs/${sel}/render`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phrases: e.phrases, thumb: e.thumb }),
+  });
+  poll();
+};
+$('queue').onclick = e => { const d = e.target.closest('.job'); if (d) select(d.dataset.id); };
 
 const drop = $('drop');
 drop.onclick = () => $('file').click();
-$('file').onchange = e => upload(e.target.files[0]);
+$('file').onchange = e => { upload(e.target.files); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-drop.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
+drop.addEventListener('drop', e => upload(e.dataTransfer.files));
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => e.preventDefault());
-$('go').onclick = render;
 </script>
 </body>
 </html>
