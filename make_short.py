@@ -76,17 +76,17 @@ def two_lines(words):
     return [" ".join(words[:best]), " ".join(words[best:])]
 
 
-def to_phrases(script):
-    """문장/쉼표 단위로 자른 뒤, 한 화면 2줄(줄당 ~15자) 안에 들어오게 쪼갬. 각 구절 = 줄 리스트."""
+def to_phrases(script, fits=lambda l: len(l) <= LINE_MAX + 1):
+    """문장/쉼표 단위로 자른 뒤, 한 화면 2줄(줄당 ~15자, 화면 폭 이내) 안에 들어오게 쪼갬. 각 구절 = 줄 리스트."""
     phrases = []
     for clause in re.split(r"(?<=[.?!,])\s+", script.strip()):
         words = clause.split()
         if not words:
             continue
         n = math.ceil(len(clause) / (LINE_MAX * 2))
-        while True:  # 어떤 줄도 LINE_MAX+1자를 넘지 않을 때까지 화면 수를 늘림
+        while True:  # 모든 줄이 fits 를 만족할 때까지 화면 수를 늘림
             screens = [two_lines(c) for c in split_balanced(words, n)]
-            if all(len(l) <= LINE_MAX + 1 for sc in screens for l in sc) or n >= len(words):
+            if all(fits(l) for sc in screens for l in sc) or n >= len(words):
                 break
             n += 1
         phrases += screens
@@ -187,7 +187,8 @@ def main():
     make_thumbnail(a.thumb.split("|"), font, thumb)
 
     script = Path(a.script).read_text(encoding="utf-8")
-    phrases = to_phrases(script)
+    sub_font = ImageFont.truetype(str(font), a.size)
+    phrases = to_phrases(script, lambda l: len(l) <= LINE_MAX + 1 and sub_font.getlength(l) <= W - 2 * 90)
     print(f"구절 {len(phrases)}개, 음성 인식 중 ({a.model})...")
     times = align(phrases, *transcribe(a.audio, a.model))
 
