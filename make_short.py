@@ -46,7 +46,7 @@ def make_thumbnail(lines, font_path, out, margin=150):
         top = font.getbbox(l)[1]
         d.text(((W - d.textlength(l, font=font)) / 2, y - top), l, font=font, fill="#fff")
         y += h + gap
-    img.save(out)
+    img.save(out, "PNG")  # out: 경로 또는 파일 객체
 
 DEFAULT_MODEL = "large-v3-turbo"
 MARGIN_X = 90  # 자막 좌우 여백(px)
