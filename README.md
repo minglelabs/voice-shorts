@@ -15,7 +15,18 @@
 uv venv && uv pip install -r requirements.txt
 ```
 
-## 사용법
+## 웹으로 쓰기
+```bash
+.venv/bin/python app.py   # http://localhost:8000
+```
+1. 음성 파일을 끌어다 놓거나 클릭해서 선택 → 음성 인식 후 **자막 스크립트 칸이 인식 결과로 채워지고 바로 영상이 만들어짐**
+   (미리 대본을 붙여넣어 두면 그 대본이 자막으로 쓰임)
+2. 오타·표기를 고치고 **다시 만들기** → 음성 인식은 재사용하므로 몇 초면 다시 렌더링
+3. 미리보기에서 확인 후 `short.mp4`, `thumbnail.png` 받기. 오른쪽 타임라인을 누르면 해당 구절로 이동
+
+작업 파일은 `jobs/`에 쌓입니다(gitignore).
+
+## CLI로 쓰기
 ```bash
 .venv/bin/python make_short.py voice.m4a --script script.txt --thumb "AI에 대체될까|불안하다면"
 ```
@@ -30,7 +41,7 @@ uv venv && uv pip install -r requirements.txt
 | `--font` | 자동 탐색 | 볼드 한글 폰트 경로 |
 | `--out` | `out` | 출력 폴더 |
 
-구절은 문장부호(`. ? ! ,`) 기준으로 나뉘고, 길면 균등하게 쪼갭니다. 원하는 위치에서 끊고 싶으면 대본에 쉼표를 넣으세요.
+구절은 문장부호(`. ? ! ,`)와 줄바꿈 기준으로 나뉘고, 길면 화면 폭에 맞게 쪼갭니다. 원하는 위치에서 끊고 싶으면 쉼표나 줄바꿈을 넣으세요.
 
 ## License
 MIT

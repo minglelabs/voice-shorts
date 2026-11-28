@@ -3,3 +3,4 @@ out/
 __pycache__/
 *.m4a
 *.mp4
+jobs/

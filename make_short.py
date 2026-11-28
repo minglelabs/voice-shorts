@@ -79,7 +79,7 @@ def two_lines(words):
 def to_phrases(script, fits=lambda l: len(l) <= LINE_MAX + 1):
     """문장/쉼표 단위로 자른 뒤, 한 화면 2줄(줄당 ~15자, 화면 폭 이내) 안에 들어오게 쪼갬. 각 구절 = 줄 리스트."""
     phrases = []
-    for clause in re.split(r"(?<=[.?!,])\s+", script.strip()):
+    for clause in re.split(r"(?<=[.?!,])\s+|\n+", script.strip()):
         words = clause.split()
         if not words:
             continue
@@ -98,11 +98,17 @@ def norm_chars(s):
     return [c for c in s.lower() if c.isalnum()]
 
 
-def transcribe(audio, model_name):
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segs, _ = model.transcribe(audio, language="ko", word_timestamps=True)
-    chars, starts, ends = [], [], []
+_models = {}
+
+
+def transcribe(audio, model_name="small"):
+    """음성 인식. 반환: (인식 텍스트, 글자 리스트, 글자별 시작 시각, 글자별 끝 시각)"""
+    if model_name not in _models:
+        _models[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
+    segs, _ = _models[model_name].transcribe(str(audio), language="ko", word_timestamps=True)
+    text, chars, starts, ends = [], [], [], []
     for seg in segs:
+        text.append(seg.text.strip())
         for w in seg.words:
             cs = norm_chars(w.word)
             dur = (w.end - w.start) / max(len(cs), 1)
@@ -110,7 +116,7 @@ def transcribe(audio, model_name):
                 chars.append(c)
                 starts.append(w.start + dur * i)
                 ends.append(w.start + dur * (i + 1))
-    return chars, starts, ends
+    return "\n".join(text), chars, starts, ends
 
 
 def align(phrases, asr_chars, asr_s, asr_e):
@@ -164,6 +170,42 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """ + "\n".join(events) + "\n", encoding="utf-8")
 
 
+def render(audio, script, thumb_lines, out, asr, size=92, font=None):
+    """asr = transcribe() 결과. out 폴더에 thumbnail.png, subs.ass, short.mp4 생성. 반환: [(시작, 끝, 줄들)]"""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    font = find_font(font)
+    font_name = ImageFont.truetype(str(font), 10).getname()[0]
+
+    thumb = out / "thumbnail.png"
+    make_thumbnail(thumb_lines, font, thumb)
+
+    sub_font = ImageFont.truetype(str(font), size)
+    phrases = to_phrases(script, lambda l: len(l) <= LINE_MAX + 1 and sub_font.getlength(l) <= W - 2 * 90)
+    times = align(phrases, *asr[1:])
+
+    dur = float(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]))
+    total = INTRO + dur
+    ass = out / "subs.ass"
+    write_ass(phrases, times, total, font_name, ass, size)
+
+    vf = (f"[0][1]overlay=eof_action=pass[v0];"
+          f"[v0]ass={ass}:fontsdir={font.parent}[v];"
+          f"[2]adelay={int(INTRO * 1000)}:all=1[a]")
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
+        "-loop", "1", "-framerate", str(FPS), "-t", str(INTRO), "-i", str(thumb),
+        "-i", str(audio),
+        "-filter_complex", vf, "-map", "[v]", "-map", "[a]", "-t", str(total),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        str(out / "short.mp4"),
+    ], check=True)
+    return [(s + INTRO, e + INTRO, lines) for lines, (s, e) in zip(phrases, times)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("audio", nargs="?", default="voice.m4a")
@@ -178,42 +220,13 @@ def main():
     for f in (a.audio, a.script):
         if not Path(f).exists():
             raise SystemExit(f"파일 없음: {f}")
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    font = find_font(a.font)
-    font_name = ImageFont.truetype(str(font), 10).getname()[0]
-
-    thumb = out / "thumbnail.png"
-    make_thumbnail(a.thumb.split("|"), font, thumb)
-
+    print(f"음성 인식 중 ({a.model})...")
+    asr = transcribe(a.audio, a.model)
     script = Path(a.script).read_text(encoding="utf-8")
-    sub_font = ImageFont.truetype(str(font), a.size)
-    phrases = to_phrases(script, lambda l: len(l) <= LINE_MAX + 1 and sub_font.getlength(l) <= W - 2 * 90)
-    print(f"구절 {len(phrases)}개, 음성 인식 중 ({a.model})...")
-    times = align(phrases, *transcribe(a.audio, a.model))
-
-    dur = float(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", a.audio]))
-    total = INTRO + dur
-    ass = out / "subs.ass"
-    write_ass(phrases, times, total, font_name, ass, a.size)
-    for lines, (s, e) in zip(phrases, times):
-        print(f"{s + INTRO:6.2f}–{e + INTRO:6.2f}  {' / '.join(lines)}")
-
-    vf = (f"[0][1]overlay=eof_action=pass[v0];"
-          f"[v0]ass={ass}:fontsdir={font.parent}[v];"
-          f"[2]adelay={int(INTRO * 1000)}:all=1[a]")
-    subprocess.run([
-        "ffmpeg", "-y", "-v", "error",
-        "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
-        "-loop", "1", "-framerate", str(FPS), "-t", str(INTRO), "-i", str(thumb),
-        "-i", a.audio,
-        "-filter_complex", vf, "-map", "[v]", "-map", "[a]", "-t", str(total),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-        str(out / "short.mp4"),
-    ], check=True)
-    print(f"완료: {thumb}, {out / 'short.mp4'}")
+    timeline = render(a.audio, script, a.thumb.split("|"), a.out, asr, a.size, a.font)
+    for s, e, lines in timeline:
+        print(f"{s:6.2f}–{e:6.2f}  {' / '.join(lines)}")
+    print(f"완료: {a.out}/thumbnail.png, {a.out}/short.mp4")
 
 
 if __name__ == "__main__":

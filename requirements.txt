@@ -1,3 +1,6 @@
 faster-whisper
 pillow
 numpy
+fastapi
+uvicorn
+python-multipart
