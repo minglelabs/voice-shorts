@@ -60,14 +60,22 @@ PARTICLE = re.compile(r"(는|은|를|을|에|도|가|이|에서|으로|로)$")  
 _models = {}
 
 
-def transcribe(audio, model_name=DEFAULT_MODEL):
-    """faster-whisper 단어 타임스탬프. 반환: [{"w": 단어, "s": 시작초, "e": 끝초}]"""
+def load_model(model_name=DEFAULT_MODEL):
+    """처음 한 번은 모델 다운로드(약 1.6GB)로 몇 분 걸림. 이후엔 캐시에서 몇 초."""
     if model_name not in _models:
         _models[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segs, _ = _models[model_name].transcribe(
+    return _models[model_name]
+
+
+def transcribe(audio, model_name=DEFAULT_MODEL, on_progress=None):
+    """faster-whisper 단어 타임스탬프. 반환: [{"w": 단어, "s": 시작초, "e": 끝초}]
+    on_progress(0~1): 인식이 오디오의 어디까지 진행됐는지 (약 30초 단위로 갱신)"""
+    segs, info = load_model(model_name).transcribe(
         str(audio), language="ko", word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
     words, prev = [], None
     for seg in segs:
+        if on_progress:
+            on_progress(min(seg.end / max(info.duration, 0.1), 1.0))
         text = seg.text.strip()
         # 끝부분 무음에서 나오는 '감사합니다' 반복 같은 환각 제거: 너무 짧거나 직전과 같은 세그먼트
         if seg.end - seg.start < 0.3 or text == prev:
@@ -191,8 +199,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ---------- 렌더링 ----------
-def render(audio, phrases, thumb_lines, out, size=92, font=None):
-    """phrases = [{"start", "end", "text"}] (오디오 기준 초). out 에 thumbnail.png, subs.ass, short.mp4 생성."""
+def audio_duration(audio):
+    return float(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]))
+
+
+def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=None):
+    """phrases = [{"start", "end", "text"}] (오디오 기준 초). out 에 thumbnail.png, subs.ass, short.mp4 생성.
+    on_progress(0~1): 인코딩 진행률"""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     font = find_font(font)
@@ -202,8 +216,7 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None):
     thumb = out / "thumbnail.png"
     make_thumbnail(thumb_lines, font, thumb)
 
-    dur = float(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]))
+    dur = audio_duration(audio)
     phrases = sorted((p for p in phrases if p["text"].strip()), key=lambda p: p["start"])
     ass = out / "subs.ass"
     write_ass(phrases, layout, dur, font_name, size, ass)
@@ -212,8 +225,8 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None):
     vf = (f"[0][1]overlay=eof_action=pass[v0];"
           f"[v0]ass={ass}:fontsdir={font.parent}[v];"
           f"[2]adelay={int(INTRO * 1000)}:all=1[a]")
-    subprocess.run([
-        "ffmpeg", "-y", "-v", "error",
+    proc = subprocess.Popen([
+        "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
         "-loop", "1", "-framerate", str(FPS), "-t", str(INTRO), "-i", str(thumb),
         "-i", str(audio),
@@ -221,7 +234,12 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None):
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
         str(out / "short.mp4"),
-    ], check=True)
+    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for line in proc.stdout:
+        if on_progress and line.startswith("out_time_us=") and line[12:].strip().isdigit():
+            on_progress(min(int(line[12:]) / 1e6 / total, 1.0))
+    if proc.wait() != 0:
+        raise RuntimeError("ffmpeg 실패: " + proc.stderr.read()[-500:])
 
 
 def main():
