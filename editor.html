@@ -160,6 +160,10 @@
   .tbox.sel { outline:1px dashed #fff; outline-offset:4px; }
   #txPanel textarea { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:6px 8px; font:inherit;
                       font-size:13px; resize:vertical; width:100%; }
+  .tbox .tt { font-size:.62em; }
+  .tbox [lang=zh] { font-family:"Hiragino Sans GB", "PingFang SC", sans-serif; }
+  .tbox [lang=ja] { font-family:"Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+  #txTr input { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 7px; font:inherit; font-size:12.5px; }
   #txColors .chip { width:24px; height:24px; padding:0; border-radius:50%; }
   #txColors .chip.on { outline:2px solid var(--sel); outline-offset:1px; }
   .layer video, .layer img { position:absolute; display:block; object-fit:fill; }
@@ -347,6 +351,10 @@
         <button class="chip" data-c="#000000" style="background:#000000;border-color:#555"></button>
       </div>
       <label><input type="checkbox" id="txBox"> 검정 배경 상자</label>
+      <div class="muted">아래에 붙일 번역 (최대 2개, 글자를 쓰면 자동 번역)</div>
+      <div class="chips" id="txLangs"><button class="chip" data-l="en">영어</button><button class="chip" data-l="zh">중국어</button><button class="chip" data-l="ja">일본어</button><button class="chip" data-l="ko">한국어</button></div>
+      <div id="txTr" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div style="display:flex;gap:6px;align-items:center"><button class="sbtn" id="txTrBtn">다시 번역</button><span class="muted" id="txTrSt"></span></div>
       <div class="muted">화면에서 글자를 끌어 옮기고, 타임라인에서 길이를 조절하세요</div>
     </div>
     <div class="keys">
@@ -871,7 +879,8 @@ function syncOverlays(relayout) {
 // ---------- 화면 위 텍스트 ----------
 function addText() {
   stop();
-  const x = { k: uid(), t: Math.min(T, Math.max(total() - 0.5, 0)), d: 3, text: '텍스트', x: 0.5, y: 0.5, size: 1, color: '#ffffff', box: false };
+  const tl = JSON.parse(localStorage.getItem('vs-tx-langs') || 'null') || subs.langs.slice(0, 2);
+  const x = { k: uid(), t: Math.min(T, Math.max(total() - 0.5, 0)), d: 3, text: '텍스트', x: 0.5, y: 0.5, size: 1, color: '#ffffff', box: false, tl, tr: {} };
   commit(() => { placeText(x, 0, x.t); setSel(x.k); });
   setTimeout(() => { $('txText').focus(); $('txText').select(); }, 0);
 }
@@ -887,7 +896,12 @@ function drawTexts() {
     if (!e) { e = document.createElement('div'); e.className = 'tbox'; e.dataset.k = x.k; box.append(e); }
     e.style.zIndex = ln + 1;
     const fs = Math.min(cw, ch) * 0.08 * x.size * sc;
-    if (e.textContent !== x.text) e.textContent = x.text;
+    const lines = [[null, x.text], ...(x.tl || []).filter(l => (x.tr || {})[l]).map(l => [l, x.tr[l]])];
+    const sig = JSON.stringify(lines);
+    if (e._sig !== sig) {  // 원문 + 번역 줄(작게)
+      e._sig = sig; e.innerHTML = '';
+      for (const [l, t] of lines) { const d = document.createElement('div'); d.textContent = t; if (l) { d.className = 'tt'; d.lang = l; } e.append(d); }
+    }
     Object.assign(e.style, { left: x.x * 100 + '%', top: x.y * 100 + '%', fontSize: fs + 'px', color: x.color,
       webkitTextStroke: x.box ? '0' : `${Math.max(1.5, fs * 0.12)}px ${x.color.toLowerCase() === '#000000' ? '#fff' : '#000'}`,
       background: x.box ? 'rgba(0,0,0,.75)' : 'none', padding: x.box ? fs * 0.25 + 'px ' + fs * 0.35 + 'px' : '0' });
@@ -924,9 +938,54 @@ function drawTxPanel() {
   if (document.activeElement !== $('txText')) $('txText').value = x.text;
   if (!txSnap) $('txSize').value = Math.round(x.size * 100);
   $('txBox').checked = x.box;
+  x.tl = x.tl || []; x.tr = x.tr || {};
+  document.querySelectorAll('#txLangs .chip').forEach(b => { const i = x.tl.indexOf(b.dataset.l); b.classList.toggle('on', i >= 0); });
+  const box = $('txTr');
+  if (box._k !== x.k || box._sig !== x.tl.join()) {  // 번역 입력칸 (직접 고칠 수 있음)
+    box._k = x.k; box._sig = x.tl.join(); box.innerHTML = '';
+    for (const l of x.tl) {
+      const inp = document.createElement('input');
+      inp.dataset.l = l; inp.placeholder = LN[l] + ' 번역'; inp.lang = l;
+      inp.oninput = () => txLive(() => { x.tr[l] = inp.value; });
+      inp.onchange = txEnd;
+      inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); };
+      box.append(inp);
+    }
+  }
+  box.querySelectorAll('input').forEach(inp => { if (document.activeElement !== inp) inp.value = x.tr[inp.dataset.l] || ''; });
+  $('txTrBtn').hidden = !x.tl.length;
   document.querySelectorAll('#txColors .chip').forEach(b => b.classList.toggle('on', b.dataset.c === x.color));
 }
-$('txText').oninput = () => { const x = selText(); if (x) txLive(() => { x.text = $('txText').value; }); };
+$('txText').oninput = () => { const x = selText(); if (x) { txLive(() => { x.text = $('txText').value; }); trSoon(x); } };
+let trTimer, trSeq = 0;
+function trSoon(x) { clearTimeout(trTimer); if ((x.tl || []).length) { $('txTrSt').textContent = '…'; trTimer = setTimeout(() => translateText(x), 1200); } }
+async function translateText(x) {  // 원문을 고른 언어들로 번역해 아래 줄에 붙임
+  clearTimeout(trTimer);
+  if (!x.tl.length || !x.text.trim()) return;
+  const seq = ++trSeq, src = x.text;
+  $('txTrSt').textContent = '번역 중… (처음엔 모델을 켜느라 1~2분)';
+  try {
+    const r = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: src, langs: x.tl }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail);
+    if (seq !== trSeq || x.text !== src) return;  // 그 사이에 또 고쳤으면 버림
+    const snap = snapshot();
+    x.tr = { ...x.tr, ...j.tr };
+    if (snap !== snapshot()) { undoStack.push(snap); redoStack = []; }
+    renderTexts(); saveSoon();
+    $('txTrSt').textContent = '';
+  } catch (e) { if (seq === trSeq) $('txTrSt').textContent = '번역 실패: ' + (e.message || ''); }
+}
+$('txTrBtn').onclick = () => { const x = selText(); if (x) translateText(x); };
+document.querySelectorAll('#txLangs .chip').forEach(b => b.onclick = () => {
+  const x = selText(); if (!x) return;
+  const l = b.dataset.l, on = (x.tl || []).includes(l);
+  if (!on && x.tl.length >= 2) return toast('번역은 2개까지 붙일 수 있어요');
+  txLive(() => { x.tl = on ? x.tl.filter(v => v !== l) : [...x.tl, l]; });
+  txEnd();
+  localStorage.setItem('vs-tx-langs', JSON.stringify(x.tl));  // 다음 텍스트도 같은 언어로
+  if (!on && !x.tr[l]) translateText(x);
+});
 $('txText').onchange = txEnd;
 $('txText').onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') $('txText').blur(); };
 $('txSize').oninput = () => { const x = selText(); if (x) txLive(() => { x.size = $('txSize').value / 100; }); };
