@@ -183,12 +183,12 @@
         <button class="chip" data-r="4:5">4:5</button>
       </div>
     </div>
-    <button class="primary" id="exportBtn">내보내기 (1080×1920 mp4)</button>
+    <button class="primary" id="exportBtn">내보내기 · 다운로드</button>
     <div id="expBox" hidden>
       <div class="bar"><i id="expBar"></i></div>
       <div class="exp-st" id="expSt"></div>
     </div>
-    <a class="btn2" id="expDl" hidden>내보낸 영상 받기</a>
+    <a class="btn2" id="expDl" hidden>다시 받기</a>
     <div class="keys">
       <kbd>Space</kbd> 재생/정지<br>
       <kbd>S</kbd> 또는 <kbd>⌘B</kbd> 분할<br>
@@ -380,7 +380,7 @@ function render() {
   $('del').disabled = !clips.some(c => c.k === sel);
   $('crop').disabled = !clips.length;
   document.querySelectorAll('#ratios .chip').forEach(b => b.classList.toggle('on', b.dataset.r === ratio));
-  if (!$('exportBtn').dataset.busy) $('exportBtn').textContent = `내보내기 (${canvasWH().join('×')} mp4)`;
+  if (!$('exportBtn').dataset.busy) $('exportBtn').textContent = `내보내기 · 다운로드 (${canvasWH().join('×')} mp4)`;
   layoutPreview();
   drawSpeed();
   ['split', 'delL', 'delR', 'play', 'exportBtn'].forEach(id => $(id).disabled = !clips.length);
@@ -859,8 +859,10 @@ $('exportBtn').onclick = async () => {
     body: JSON.stringify(projectJSON()),
   });
   if (!r.ok) return toast((await r.json()).detail || '내보내기 실패');
+  wantDl = true;  // 끝나면 자동으로 받기
   pollExport();
 };
+let wantDl = false;
 async function pollExport() {
   const s = await fetch('/api/editor/export').then(r => r.json());
   const busy = s.status === 'running';
@@ -869,9 +871,12 @@ async function pollExport() {
   $('expBox').hidden = s.status === 'idle';
   $('expBar').style.width = (s.progress * 100).toFixed(1) + '%';
   $('expSt').className = 'exp-st' + (s.status === 'error' ? ' err' : '');
-  $('expSt').textContent = busy ? `내보내는 중 ${Math.floor(s.progress * 100)}%` : s.status === 'done' ? '완료!' : s.status === 'error' ? '오류: ' + s.error : '';
+  $('expSt').textContent = busy ? `내보내는 중 ${Math.floor(s.progress * 100)}% · 끝나면 자동으로 받아져요`
+    : s.status === 'done' ? '완료! 다운로드 폴더를 확인하세요' : s.status === 'error' ? '오류: ' + s.error : '';
   $('expDl').hidden = s.status !== 'done';
   if (s.url) { $('expDl').href = s.url; $('expDl').download = s.url.split('/').pop(); }
+  if (s.status === 'done' && wantDl) { wantDl = false; $('expDl').click(); }
+  if (s.status === 'error') wantDl = false;
   if (busy) setTimeout(pollExport, 400);
 }
 
