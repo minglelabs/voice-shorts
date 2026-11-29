@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voice-shorts · 편집기</title>
+<style>
+  :root { --bg:#0b0b0c; --panel:#151517; --line:#2a2a2e; --text:#ececf0; --muted:#8b8b94; --accent:#fff; --sel:#7ee2a8; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); display:flex; flex-direction:column; overflow:hidden;
+         font:14px/1.45 "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif; user-select:none; }
+  header { display:flex; align-items:center; gap:20px; padding:12px 20px; border-bottom:1px solid var(--line); flex:none; }
+  header b { font-size:17px; }
+  .tabs { display:flex; gap:4px; }
+  .tabs a { padding:6px 12px; border-radius:8px; color:var(--muted); text-decoration:none; font-size:14px; }
+  .tabs a.on { background:#222226; color:#fff; }
+  .tabs a:hover { color:#fff; }
+
+  .top { flex:1; min-height:0; display:grid; grid-template-columns:280px 1fr 260px; }
+  /* 미디어 */
+  .bin { border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  #drop { margin:12px; border:1.5px dashed var(--line); border-radius:10px; padding:14px; text-align:center; cursor:pointer;
+          color:var(--muted); font-size:13px; flex:none; }
+  #drop b { display:block; color:var(--text); font-size:14px; }
+  body.over #drop { border-color:#fff; background:#1d1d20; }
+  #media { overflow:auto; padding:0 12px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; align-content:start; grid-auto-rows:max-content; }
+  .mi { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:grab; }
+  .mi:hover { border-color:#55555c; }
+  .mi .pv { aspect-ratio:9/12; background:#000 no-repeat center/cover; }
+  .mi .nm { font-size:12px; padding:5px 7px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mi .meta { font-size:11px; color:var(--muted); padding:0 7px 6px; display:flex; justify-content:space-between; }
+  .mi .add { position:absolute; right:5px; top:5px; width:24px; height:24px; border-radius:6px; border:0; background:#fff; color:#000;
+             font-size:17px; line-height:24px; padding:0; cursor:pointer; opacity:0; }
+  .mi .del { position:absolute; left:5px; top:5px; width:22px; height:22px; border-radius:6px; border:0; background:#0009; color:#ccc;
+             font-size:14px; line-height:22px; padding:0; cursor:pointer; opacity:0; }
+  .mi:hover .add, .mi:hover .del { opacity:1; }
+  .mi .del:hover { color:#ff6b6b; }
+  .badge { font-size:10.5px; padding:0 5px; border-radius:4px; background:#26262b; color:#b9b9c2; }
+
+  /* 미리보기 */
+  .stage { display:flex; align-items:center; justify-content:center; min-height:0; padding:14px; }
+  .screen { height:100%; max-height:100%; aspect-ratio:9/16; background:#000; border-radius:10px; overflow:hidden; position:relative;
+            border:1px solid var(--line); }
+  .screen video { width:100%; height:100%; object-fit:contain; display:block; }
+  .screen .ph { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+                color:#555; font-size:13px; padding:20px; }
+
+  /* 오른쪽 */
+  .side { border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .side h3 { margin:0 0 2px; font-size:13px; color:var(--muted); font-weight:500; }
+  .big { font-size:22px; font-variant-numeric:tabular-nums; }
+  button.primary { width:100%; padding:12px; border:0; border-radius:10px; background:#fff; color:#000; font-family:inherit;
+                   font-size:15px; font-weight:600; cursor:pointer; }
+  button.primary:disabled { opacity:.35; cursor:default; }
+  .bar { height:4px; background:#26262b; border-radius:2px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:#fff; transition:width .3s linear; }
+  .exp-st { color:var(--muted); font-size:13px; }
+  .exp-st.err { color:#ff6b6b; }
+  .btn2 { display:block; text-align:center; padding:9px; border:1px solid var(--line); border-radius:8px; color:var(--text);
+          text-decoration:none; font-size:13px; }
+  .btn2:hover { border-color:#666; }
+  .keys { margin-top:auto; color:#6b6b74; font-size:12px; line-height:1.8; }
+  .keys kbd { font-family:inherit; background:#1e1e22; border:1px solid #2e2e33; border-radius:4px; padding:0 5px; color:#aaa; }
+
+  /* 도구 막대 */
+  .tools { display:flex; align-items:center; gap:4px; padding:6px 12px; border-top:1px solid var(--line); flex:none; }
+  .tools button { background:none; border:0; color:var(--text); font-family:inherit; font-size:13px; padding:6px 10px; border-radius:7px;
+                  cursor:pointer; display:flex; align-items:center; gap:6px; }
+  .tools button:hover:not(:disabled) { background:#222226; }
+  .tools button:disabled { opacity:.3; cursor:default; }
+  .tools .sep { width:1px; height:18px; background:var(--line); margin:0 6px; }
+  .tools .time { margin:0 auto; font-variant-numeric:tabular-nums; color:var(--muted); font-size:13px; }
+  .tools .time b { color:#fff; font-weight:500; }
+  #play { font-size:15px; width:34px; justify-content:center; }
+  #zoom { width:110px; accent-color:#fff; }
+
+  /* 타임라인 */
+  #tl { position:relative; height:190px; flex:none; overflow-x:auto; overflow-y:hidden; border-top:1px solid var(--line);
+        background:#0e0e10; }
+  #inner { position:relative; height:100%; }
+  #ruler { position:sticky; left:0; top:0; display:block; height:26px; cursor:text; }
+  #track { position:absolute; left:0; right:0; top:44px; height:112px; }
+  .clip { position:absolute; top:0; height:100%; border-radius:6px; overflow:hidden; background:#1b1b1f; border:2px solid transparent;
+          cursor:grab; }
+  .clip.sel { border-color:#fff; }
+  .clip.drag { opacity:.75; z-index:5; cursor:grabbing; box-shadow:0 6px 20px #000a; }
+  .clip .fr { position:absolute; left:0; right:0; top:0; height:72px; overflow:hidden; }
+  .clip .fr i { position:absolute; top:0; height:72px; background-repeat:no-repeat; }
+  .clip .wv { position:absolute; left:0; right:0; bottom:0; height:36px; background:#121a15 no-repeat; border-top:1px solid #000; }
+  .clip .lb { position:absolute; left:6px; top:4px; font-size:11px; background:#000a; padding:0 5px; border-radius:4px;
+              white-space:nowrap; max-width:calc(100% - 12px); overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
+  .clip .h { position:absolute; top:0; bottom:0; width:10px; cursor:ew-resize; z-index:2; }
+  .clip .h.l { left:0; } .clip .h.r { right:0; }
+  .clip.sel .h { background:#fff; }
+  .clip.sel .h::after { content:""; position:absolute; left:4px; top:50%; width:2px; height:18px; margin-top:-9px; background:#000; border-radius:1px; }
+  #ins { position:absolute; top:40px; height:120px; width:3px; margin-left:-1px; background:var(--sel); border-radius:2px; z-index:6; }
+  #ph { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff; z-index:8; pointer-events:none; }
+  #ph::before { content:""; position:absolute; top:0; left:-6px; width:14px; height:14px; background:#fff;
+                clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); }
+  #phHit { position:absolute; top:0; height:26px; width:16px; margin-left:-8px; z-index:9; cursor:ew-resize; }
+  .empty-tl { position:absolute; left:20px; top:80px; color:#555; font-size:13px; pointer-events:none; }
+  #toast { position:fixed; left:50%; bottom:210px; transform:translateX(-50%); background:#26262b; color:#fff; padding:8px 14px;
+           border-radius:8px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
+  #toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <b>voice-shorts</b>
+  <nav class="tabs"><a href="/">쇼츠 만들기</a><a href="/editor" class="on">편집기</a></nav>
+</header>
+
+<div class="top">
+  <section class="bin">
+    <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>올리면 타임라인 끝에 바로 붙어요</div>
+    <input id="file" type="file" accept="video/*" multiple hidden>
+    <div id="media"></div>
+  </section>
+
+  <section class="stage">
+    <div class="screen">
+      <video id="pv" playsinline preload="auto"></video>
+      <div class="ph" id="emptyPv"><div>왼쪽 영상의 + 를 누르거나<br>타임라인으로 끌어다 놓으세요</div></div>
+    </div>
+  </section>
+
+  <section class="side">
+    <div><h3>전체 길이</h3><div class="big" id="total">0:00.0</div></div>
+    <button class="primary" id="exportBtn">내보내기 (1080×1920 mp4)</button>
+    <div id="expBox" hidden>
+      <div class="bar"><i id="expBar"></i></div>
+      <div class="exp-st" id="expSt"></div>
+    </div>
+    <a class="btn2" id="expDl" hidden>내보낸 영상 받기</a>
+    <div class="keys">
+      <kbd>Space</kbd> 재생/정지<br>
+      <kbd>S</kbd> 또는 <kbd>⌘B</kbd> 분할<br>
+      <kbd>Q</kbd> 왼쪽 삭제 · <kbd>W</kbd> 오른쪽 삭제<br>
+      <kbd>Delete</kbd> 선택한 클립 삭제<br>
+      <kbd>⌘Z</kbd> 되돌리기 · <kbd>⇧⌘Z</kbd> 다시하기<br>
+      <kbd>←</kbd><kbd>→</kbd> 1프레임 · <kbd>⇧</kbd>+화살표 1초<br>
+      타임라인에서 스크롤 = 확대/축소<br>
+      가장자리 끌기 = 다듬기 · 클립 끌기 = 순서 바꾸기
+    </div>
+  </section>
+</div>
+
+<div class="tools">
+  <button id="undo" title="되돌리기 (⌘Z)">↶ 되돌리기</button>
+  <button id="redo" title="다시하기 (⇧⌘Z)">↷ 다시하기</button>
+  <span class="sep"></span>
+  <button id="split" title="분할 (S, ⌘B)">✂ 분할</button>
+  <button id="delL" title="재생 위치 왼쪽 삭제 (Q)">⇤ 왼쪽 삭제</button>
+  <button id="delR" title="재생 위치 오른쪽 삭제 (W)">⇥ 오른쪽 삭제</button>
+  <button id="del" title="선택한 클립 삭제 (Delete)">🗑 삭제</button>
+  <span class="time"><button id="play" title="재생/정지 (Space)">▶</button></span>
+  <span class="time" style="margin:0"><b id="cur">0:00.0</b> / <span id="tot2">0:00.0</span></span>
+  <span class="time" style="margin-left:auto"></span>
+  <button id="zoomOut" title="축소">−</button>
+  <input id="zoom" type="range" min="0" max="1000" value="500">
+  <button id="zoomIn" title="확대">+</button>
+  <button id="fit" title="전체 보기">맞추기</button>
+</div>
+
+<div id="tl">
+  <div id="inner">
+    <canvas id="ruler" height="26"></canvas>
+    <div id="track"></div>
+    <div id="ins" hidden></div>
+    <div id="ph"></div>
+    <div id="phHit"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const FPS = 30, FRAME = 1 / FPS, MIN_LEN = 0.1, PPS_MAX = 400;
+const uid = () => Math.random().toString(36).slice(2, 9);
+const tc = s => { s = Math.max(s, 0); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`; };
+
+let media = {};          // id -> 영상 정보
+let clips = [];          // [{k, m, i, o}]  i/o = 원본 기준 시작/끝(초)
+let sel = null;          // 선택한 클립 k
+let T = 0;               // 재생 위치(타임라인 초)
+let pps = 40;            // 1초당 픽셀 (확대/축소)
+let undoStack = [], redoStack = [];
+let playing = false, cur = -1, loading = false;
+let loaded = false;
+
+// ---------- 모델 ----------
+const len = c => c.o - c.i;
+const total = () => clips.reduce((s, c) => s + len(c), 0);
+const startOf = idx => clips.slice(0, idx).reduce((s, c) => s + len(c), 0);
+function clipAt(t) {  // t 위치의 클립 번호 (끝이면 마지막)
+  let s = 0;
+  for (let k = 0; k < clips.length; k++) { if (t < s + len(clips[k]) - 1e-6) return k; s += len(clips[k]); }
+  return clips.length - 1;
+}
+const snapshot = () => JSON.stringify({ clips, sel, T });
+function commit(fn) {  // 되돌리기 기록을 남기고 변경
+  undoStack.push(snapshot()); redoStack = [];
+  if (undoStack.length > 200) undoStack.shift();
+  fn();
+  T = Math.min(T, total());
+  changed();
+}
+function restore(snap) { const s = JSON.parse(snap); clips = s.clips; sel = s.sel; T = Math.min(s.T, total()); changed(); }
+function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+
+let saveTimer;
+function changed() {
+  stop(); render(); seek(T);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => fetch('/api/editor/project', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clips: clips.map(({ m, i, o }) => ({ m, i, o })) }),
+  }), 300);
+}
+
+// ---------- 편집 기능 ----------
+function where() {  // 재생 위치의 (클립 번호, 클립 안 원본 시간)
+  if (!clips.length) return null;
+  const k = clipAt(T), c = clips[k];
+  return { k, c, local: c.i + (T - startOf(k)) };
+}
+function split() {
+  const w = where();
+  if (!w || w.local - w.c.i < MIN_LEN || w.c.o - w.local < MIN_LEN) return toast('여기서는 나눌 수 없어요');
+  commit(() => {
+    const a = { ...w.c, o: w.local }, b = { ...w.c, k: uid(), i: w.local };
+    clips.splice(w.k, 1, a, b);
+    sel = b.k;
+  });
+}
+function deleteLeft() {  // 재생 위치 클립에서 왼쪽 부분 삭제 (뒤 클립들은 당겨짐)
+  const w = where();
+  if (!w || w.local - w.c.i < 0.01) return;
+  commit(() => {
+    if (w.c.o - w.local < MIN_LEN) clips.splice(w.k, 1); else w.c.i = w.local;
+    T = startOf(w.k);
+  });
+}
+function deleteRight() {
+  const w = where();
+  if (!w || w.c.o - w.local < 0.01) return;
+  commit(() => { if (w.local - w.c.i < MIN_LEN) clips.splice(w.k, 1); else w.c.o = w.local; });
+}
+function deleteSel() {
+  const k = clips.findIndex(c => c.k === sel);
+  if (k < 0) return toast('지울 클립을 먼저 눌러 선택하세요');
+  commit(() => { const s = startOf(k); clips.splice(k, 1); sel = null; if (T > s) T = s; });
+}
+function addMedia(mid, at = clips.length) {
+  const m = media[mid];
+  if (!m) return;
+  commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.duration }; clips.splice(at, 0, c); sel = c.k; T = startOf(at); });
+  if (clips.length === 1) fit();
+}
+
+// ---------- 타임라인 그리기 ----------
+const tl = $('tl'), track = $('track'), ruler = $('ruler');
+function fitPps() { return Math.max((tl.clientWidth - 60) / Math.max(total(), 1), 0.5); }
+const ppsMin = () => Math.min(fitPps() * 0.5, 20);
+function setPps(v, anchorX = tl.clientWidth / 2) {  // anchorX(화면 x) 위치의 시간을 고정한 채 확대/축소
+  const t = (tl.scrollLeft + anchorX) / pps;
+  pps = Math.min(Math.max(v, ppsMin()), PPS_MAX);
+  render();
+  tl.scrollLeft = t * pps - anchorX;
+  drawRuler(); drawFrames();
+}
+function fit() { pps = fitPps(); render(); tl.scrollLeft = 0; drawRuler(); drawFrames(); }
+
+function render() {
+  const W = Math.max(total() * pps + tl.clientWidth * 0.6, tl.clientWidth);
+  $('inner').style.width = W + 'px';
+  const els = new Map([...track.children].map(e => [e.dataset.k, e]));
+  let s = 0;
+  clips.forEach(c => {
+    let e = els.get(c.k);
+    if (!e) {
+      e = document.createElement('div');
+      e.className = 'clip'; e.dataset.k = c.k;
+      e.innerHTML = '<div class="fr"></div><div class="wv"></div><div class="lb"></div><div class="h l"></div><div class="h r"></div>';
+      track.append(e);
+    }
+    els.delete(c.k);
+    const m = media[c.m] || {};
+    e.style.left = s * pps + 'px';
+    e.style.width = Math.max(len(c) * pps, 4) + 'px';
+    e.classList.toggle('sel', c.k === sel);
+    e.querySelector('.lb').textContent = `${m.name || '없는 영상'} · ${tc(len(c))}`;
+    const wv = e.querySelector('.wv');
+    if (m.wave) {
+      wv.style.backgroundImage = `url(${m.wave})`;
+      wv.style.backgroundSize = `${m.duration * pps}px 100%`;
+      wv.style.backgroundPosition = `${-c.i * pps}px 0`;
+    } else wv.style.backgroundImage = 'none';
+    e._s = s;
+    s += len(c);
+  });
+  els.forEach(e => e.remove());
+  let em = tl.querySelector('.empty-tl');
+  if (!clips.length && !em) { em = document.createElement('div'); em.className = 'empty-tl'; em.textContent = '타임라인이 비어 있어요'; $('inner').append(em); }
+  if (clips.length && em) em.remove();
+  $('total').textContent = tc(total()); $('tot2').textContent = tc(total());
+  placePlayhead();
+  $('ph').hidden = $('phHit').hidden = !clips.length;
+  $('pv').hidden = !clips.length; $('emptyPv').hidden = !!clips.length;
+  $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
+  $('del').disabled = !clips.some(c => c.k === sel);
+  ['split', 'delL', 'delR', 'play', 'exportBtn'].forEach(id => $(id).disabled = !clips.length);
+  if ($('exportBtn').dataset.busy) $('exportBtn').disabled = true;
+  $('zoom').value = Math.round(1000 * Math.log(pps / ppsMin()) / Math.log(PPS_MAX / ppsMin()));
+  drawRuler(); drawFrames();
+}
+
+function drawFrames() {  // 썸네일 칸: 보이는 구간만 그림
+  const x0 = tl.scrollLeft - tl.clientWidth, x1 = tl.scrollLeft + tl.clientWidth * 2;
+  clips.forEach(c => {
+    const e = track.querySelector(`[data-k="${c.k}"]`), m = media[c.m];
+    if (!e || !m) return;
+    const fr = e.querySelector('.fr'), tw = m.tile_w, left = e._s * pps, w = len(c) * pps;
+    const html = [];
+    for (let x = Math.max(0, Math.floor((x0 - left) / tw) * tw); x < Math.min(w, x1 - left); x += tw) {
+      const t = c.i + (x + tw / 2) / pps;
+      const f = Math.min(Math.max(Math.floor(t / m.duration * m.frames), 0), m.frames - 1);
+      html.push(`<i style="left:${x}px;width:${tw}px;background-image:url(${m.strip});background-position:${-f * tw}px 0"></i>`);
+    }
+    fr.innerHTML = html.join('');
+  });
+}
+
+function drawRuler() {
+  const w = tl.clientWidth, dpr = devicePixelRatio || 1;
+  if (ruler.width !== w * dpr) { ruler.width = w * dpr; ruler.style.width = w + 'px'; ruler.height = 26 * dpr; }
+  const g = ruler.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, 26);
+  const steps = [FRAME * 5, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+  const step = steps.find(s => s * pps >= 70) || 600, minor = step / 5;
+  const sl = tl.scrollLeft, t0 = Math.floor(sl / pps / minor) * minor;
+  g.font = '11px -apple-system, sans-serif'; g.fillStyle = '#7d7d86'; g.strokeStyle = '#3a3a40';
+  for (let t = t0; t * pps - sl < w; t += minor) {
+    const x = Math.round(t * pps - sl) + 0.5, major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
+    g.beginPath(); g.moveTo(x, major ? 12 : 19); g.lineTo(x, 26); g.stroke();
+    if (major) g.fillText(step < 1 ? tc(t) : `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`, x + 3, 10);
+  }
+}
+
+function placePlayhead() {
+  const x = T * pps;
+  $('ph').style.left = x + 'px'; $('phHit').style.left = x + 'px';
+  $('cur').textContent = tc(T);
+}
+function follow() {  // 재생 중 재생 위치가 화면 밖으로 나가면 따라감
+  const x = T * pps - tl.scrollLeft;
+  if (x > tl.clientWidth - 40 || x < 0) tl.scrollLeft = T * pps - 60;
+}
+
+// ---------- 미리보기 재생 ----------
+const pv = $('pv');
+function once(el, ev) { return new Promise(r => el.addEventListener(ev, r, { once: true })); }
+async function show(k, local) {  // 클립 k 의 원본 local 초 화면 띄우기
+  const m = media[clips[k].m];
+  if (!m) return;
+  if (pv.dataset.src !== m.url) {
+    pv.dataset.src = m.url; pv.src = m.url;
+    loading = true; await once(pv, 'loadedmetadata'); loading = false;
+  }
+  pv.currentTime = local;
+}
+let seekBusy = false, seekNext = null;
+async function seek(t) {  // 끌면서 빠르게 호출돼도 마지막 위치만 반영
+  T = Math.min(Math.max(t, 0), total());
+  placePlayhead();
+  if (!clips.length) return;
+  if (seekBusy) { seekNext = T; return; }
+  seekBusy = true;
+  const k = clipAt(T);
+  cur = k;
+  await show(k, clips[k].i + (T - startOf(k)));
+  seekBusy = false;
+  if (seekNext !== null) { const n = seekNext; seekNext = null; seek(n); }
+}
+async function play() {
+  if (!clips.length) return;
+  if (T >= total() - 0.05) T = 0;
+  playing = true; $('play').textContent = '❚❚';
+  cur = clipAt(T);
+  await show(cur, clips[cur].i + (T - startOf(cur)));
+  if (!playing) return;
+  pv.play().catch(() => {});
+  requestAnimationFrame(tick);
+}
+function stop() { if (!playing) return; playing = false; pv.pause(); $('play').textContent = '▶'; }
+async function tick() {
+  if (!playing) return;
+  if (!loading) {
+    const c = clips[cur];
+    if (!c) return stop();
+    const vt = pv.currentTime;
+    T = startOf(cur) + Math.max(vt - c.i, 0);
+    if (vt >= c.o - FRAME / 2 || pv.ended) {  // 다음 클립으로
+      cur++;
+      if (cur >= clips.length) { stop(); T = total(); placePlayhead(); return; }
+      const n = clips[cur];
+      T = startOf(cur);
+      if (!(n.m === c.m && Math.abs(n.i - vt) < 0.06)) {
+        pv.pause();
+        await show(cur, n.i);
+        if (!playing) return;
+        pv.play().catch(() => {});
+      }
+    }
+    placePlayhead(); follow();
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---------- 타임라인 조작 ----------
+const xAt = e => e.clientX - tl.getBoundingClientRect().left + tl.scrollLeft;
+let drag = null;
+
+tl.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const clipEl = e.target.closest('.clip');
+  stop();
+  if (e.target.classList.contains('h')) {  // 가장자리 다듬기
+    const c = clips.find(c => c.k === clipEl.dataset.k);
+    sel = c.k;
+    drag = { type: 'trim', c, side: e.target.classList.contains('l') ? 'l' : 'r', x: e.clientX, i: c.i, o: c.o, snap: snapshot() };
+  } else if (clipEl) {  // 선택 / 순서 바꾸기
+    sel = clipEl.dataset.k;
+    drag = { type: 'move', el: clipEl, x: e.clientX, moved: false };
+    render();
+  } else {  // 빈 곳/눈금자: 재생 위치 이동
+    if (e.target === tl || e.target.id === 'inner' || e.target.id === 'track') { sel = null; render(); }
+    drag = { type: 'scrub' };
+    seek(xAt(e) / pps);
+  }
+  tl.setPointerCapture(e.pointerId);
+});
+tl.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (drag.type === 'scrub') return seek(xAt(e) / pps);
+  if (drag.type === 'trim') {
+    const c = drag.c, m = media[c.m], dt = (e.clientX - drag.x) / pps;
+    if (drag.side === 'l') c.i = Math.min(Math.max(drag.i + dt, 0), c.o - MIN_LEN);
+    else {
+      c.o = Math.max(Math.min(drag.o + dt, m.duration), c.i + MIN_LEN);
+      const end = startOf(clips.indexOf(c)) + len(c);  // 재생 위치에 착 붙기
+      if (Math.abs(end - T) * pps < 8) c.o = Math.max(Math.min(c.o + (T - end), m.duration), c.i + MIN_LEN);
+    }
+    render();
+    show(clips.indexOf(c), drag.side === 'l' ? c.i : c.o - FRAME);
+    return;
+  }
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 5) return;
+  drag.moved = true;
+  drag.el.classList.add('drag');
+  drag.el.style.transform = `translateX(${dx}px)`;
+  drag.to = insertIndex(xAt(e), drag.el.dataset.k);
+  showIns(drag.to, drag.el.dataset.k);
+});
+function insertIndex(x, skipK) {  // x 위치에 놓으면 들어갈 순서
+  const t = x / pps;
+  let s = 0, idx = 0;
+  for (const c of clips) {
+    if (c.k === skipK) { s += len(c); continue; }
+    if (t > s + len(c) / 2) idx++;
+    s += len(c);
+  }
+  return idx;
+}
+function showIns(idx, skipK) {
+  const rest = clips.filter(c => c.k !== skipK);
+  // 지금 화면에 보이는 위치 기준으로 표시
+  let x = 0, n = 0;
+  for (const c of clips) { if (n === idx) break; if (c.k !== skipK) n++; x += len(c); }
+  $('ins').hidden = false; $('ins').style.left = (idx === rest.length ? total() : x) * pps + 'px';
+}
+tl.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  $('ins').hidden = true;
+  if (d.type === 'trim') {
+    if (d.c.i !== d.i || d.c.o !== d.o) {
+      const after = { i: d.c.i, o: d.c.o };
+      d.c.i = d.i; d.c.o = d.o;
+      commit(() => { d.c.i = after.i; d.c.o = after.o; });
+    }
+    return;
+  }
+  if (d.type === 'move') {
+    d.el.classList.remove('drag'); d.el.style.transform = '';
+    if (d.moved) {
+      const from = clips.findIndex(c => c.k === d.el.dataset.k);
+      if (d.to !== undefined) commit(() => { const [c] = clips.splice(from, 1); clips.splice(d.to, 0, c); });
+    } else render();
+  }
+});
+
+// 스크롤 = 확대/축소 (트랙패드 좌우 스와이프 = 좌우 이동)
+tl.addEventListener('wheel', e => {
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;  // 좌우 스크롤은 그대로
+  e.preventDefault();
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  // 마우스 한 칸(약 100) ≈ 18%, 트랙패드는 잘게 · 핀치(ctrl)는 조금 더 민감하게
+  const f = Math.min(Math.max(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)), 0.75), 1.33);
+  setPps(pps * f, e.clientX - tl.getBoundingClientRect().left);
+}, { passive: false });
+tl.addEventListener('scroll', () => requestAnimationFrame(() => { drawRuler(); drawFrames(); }));
+window.addEventListener('resize', () => render());
+
+$('zoom').oninput = () => setPps(ppsMin() * Math.pow(PPS_MAX / ppsMin(), $('zoom').value / 1000), T * pps - tl.scrollLeft);
+$('zoomIn').onclick = () => setPps(pps * 1.4, T * pps - tl.scrollLeft);
+$('zoomOut').onclick = () => setPps(pps / 1.4, T * pps - tl.scrollLeft);
+$('fit').onclick = fit;
+$('undo').onclick = undo; $('redo').onclick = redo;
+$('split').onclick = split; $('delL').onclick = deleteLeft; $('delR').onclick = deleteRight; $('del').onclick = deleteSel;
+$('play').onclick = () => playing ? stop() : play();
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input[type=text], textarea')) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (e.code === 'Space') { e.preventDefault(); playing ? stop() : play(); }
+  else if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.code === 'KeyB') { e.preventDefault(); split(); }
+  else if (mod) return;
+  else if (e.code === 'KeyS') split();
+  else if (e.code === 'KeyQ') deleteLeft();
+  else if (e.code === 'KeyW') deleteRight();
+  else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSel(); }
+  else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+    e.preventDefault(); stop();
+    seek(T + (e.code === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : FRAME));
+    follow();
+  }
+  else if (e.code === 'Home') { stop(); seek(0); tl.scrollLeft = 0; }
+  else if (e.code === 'End') { stop(); seek(total()); follow(); }
+});
+
+// ---------- 미디어 ----------
+let mediaSig = '';
+async function loadMedia() {
+  const list = await fetch('/api/media').then(r => r.json());
+  const sig = JSON.stringify(list.map(m => [m.id, m.url, m.duration]));
+  media = Object.fromEntries(list.map(m => [m.id, m]));
+  if (sig === mediaSig) return;
+  mediaSig = sig;
+  $('media').innerHTML = list.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:8px 2px">아직 영상이 없어요. 쇼츠 만들기 탭에서 만든 영상은 여기 자동으로 나타나요.</div>';
+  for (const m of list) {
+    const d = document.createElement('div');
+    d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
+    const mid = Math.floor(m.frames / 3);
+    d.innerHTML = `<div class="pv"></div><div class="nm"></div>
+      <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : '올린 영상'}</span><span>${tc(m.duration)}</span></div>
+      <button class="add" title="타임라인 끝에 추가">+</button>${m.kind === 'upload' ? '<button class="del" title="삭제">×</button>' : ''}`;
+    d.querySelector('.nm').textContent = m.name; d.title = m.name;
+    const pvEl = d.querySelector('.pv');
+    pvEl.style.backgroundImage = `url(${m.strip})`;
+    pvEl.style.backgroundSize = `${m.frames * 100}% 100%`;
+    pvEl.style.backgroundPosition = `${m.frames > 1 ? mid / (m.frames - 1) * 100 : 0}% 0`;
+    d.querySelector('.add').onclick = () => addMedia(m.id);
+    const del = d.querySelector('.del');
+    if (del) del.onclick = async () => {
+      if (!confirm(`'${m.name}' 영상을 지울까요? 타임라인에서 쓰던 부분도 빠집니다.`)) return;
+      await fetch(`/api/media/${m.id}`, { method: 'DELETE' });
+      await loadMedia();
+    };
+    d.ondragstart = e => { e.dataTransfer.setData('text/x-media', m.id); e.dataTransfer.effectAllowed = 'copy'; };
+    $('media').append(d);
+  }
+  // 없어진 영상을 쓰던 클립은 빼기
+  if (loaded && clips.some(c => !media[c.m])) commit(() => { clips = clips.filter(c => media[c.m]); });
+  else render();
+}
+
+async function upload(files) {
+  files = [...files];
+  if (!files.length) return;
+  toast(`영상 ${files.length}개 올리는 중…`, 60000);
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  try {
+    const r = await fetch('/api/media', { method: 'POST', body: fd }).then(r => r.json());
+    await loadMedia();
+    r.ids.forEach(id => addMedia(id));
+    toast(r.skipped.length ? `영상이 아니라 건너뜀: ${r.skipped.join(', ')}` : `${r.ids.length}개 추가했어요`);
+  } catch { toast('업로드 실패: 서버가 켜져 있는지 확인해 주세요'); }
+}
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => { upload(e.target.files); e.target.value = ''; };
+let dragDepth = 0;
+document.addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) { dragDepth++; document.body.classList.add('over'); } });
+document.addEventListener('dragleave', e => { if (e.dataTransfer.types.includes('Files') && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('over'); } });
+document.addEventListener('dragover', e => {
+  e.preventDefault();
+  if (e.dataTransfer.types.includes('text/x-media') && tl.contains(e.target)) showIns(insertIndex(xAt(e)), null);
+});
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove('over'); $('ins').hidden = true;
+  const mid = e.dataTransfer.getData('text/x-media');
+  if (mid) { if (tl.contains(e.target)) addMedia(mid, insertIndex(xAt(e))); return; }
+  if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
+});
+tl.addEventListener('dragleave', () => { $('ins').hidden = true; });
+
+// ---------- 내보내기 ----------
+$('exportBtn').onclick = async () => {
+  stop();
+  const r = await fetch('/api/editor/export', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clips: clips.map(({ m, i, o }) => ({ m, i, o })) }),
+  });
+  if (!r.ok) return toast((await r.json()).detail || '내보내기 실패');
+  pollExport();
+};
+async function pollExport() {
+  const s = await fetch('/api/editor/export').then(r => r.json());
+  const busy = s.status === 'running';
+  $('exportBtn').dataset.busy = busy ? '1' : '';
+  $('exportBtn').disabled = busy || !clips.length;
+  $('expBox').hidden = s.status === 'idle';
+  $('expBar').style.width = (s.progress * 100).toFixed(1) + '%';
+  $('expSt').className = 'exp-st' + (s.status === 'error' ? ' err' : '');
+  $('expSt').textContent = busy ? `내보내는 중 ${Math.floor(s.progress * 100)}%` : s.status === 'done' ? '완료!' : s.status === 'error' ? '오류: ' + s.error : '';
+  $('expDl').hidden = s.status !== 'done';
+  if (s.url) { $('expDl').href = s.url; $('expDl').download = s.url.split('/').pop(); }
+  if (busy) setTimeout(pollExport, 400);
+}
+
+let toastTimer;
+function toast(msg, ms = 1800) {
+  $('toast').textContent = msg; $('toast').classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
+}
+
+// ---------- 시작 ----------
+(async () => {
+  await loadMedia();
+  const p = await fetch('/api/editor/project').then(r => r.json());
+  clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration) }));
+  loaded = true;
+  pps = fitPps();
+  render(); seek(0);
+  const add = new URLSearchParams(location.search).get('add');  // 쇼츠 만들기 탭에서 "편집기에서 열기"
+  if (add) { history.replaceState(null, '', '/editor'); if (media[add]) { addMedia(add); fit(); toast('타임라인 끝에 추가했어요'); } }
+  pollExport();
+  setInterval(loadMedia, 4000);
+})();
+</script>
+</body>
+</html>

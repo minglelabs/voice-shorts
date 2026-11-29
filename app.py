@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -28,6 +29,12 @@ DATA = Path(os.environ.get("VOICE_SHORTS_HOME", "~/.voice-shorts")).expanduser()
 JOBS = DATA / "jobs"
 JOBS.mkdir(parents=True, exist_ok=True)
 STATS = DATA / "stats.json"
+MEDIA = DATA / "media"  # 편집기에 올린 영상
+CACHE = DATA / "cache"  # 타임라인용 썸네일 띠/파형 이미지
+EXPORTS = DATA / "exports"  # 편집기에서 내보낸 영상
+PROJECT = DATA / "editor.json"  # 편집기 타임라인
+for _d in (MEDIA, CACHE, EXPORTS):
+    _d.mkdir(parents=True, exist_ok=True)
 SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version", "trim")
 SIZE = 92
 
@@ -174,6 +181,11 @@ def index():
     return FileResponse(ROOT / "index.html")
 
 
+@app.get("/editor")
+def editor_page():
+    return FileResponse(ROOT / "editor.html")
+
+
 @app.post("/api/jobs")
 def create_jobs(files: list[UploadFile]):
     ids, skipped = [], []
@@ -257,8 +269,195 @@ def delete_job(job_id: str):
     shutil.rmtree(job["dir"], ignore_errors=True)
     return {"ok": True}
 
+# ---------- 편집기 ----------
+_probes = {}  # (경로, 수정 시각) -> probe 결과
+STRIP_H = 72  # 썸네일 띠 한 칸 높이(px)
+
+
+def _probe(path):
+    key = (str(path), path.stat().st_mtime)
+    if key not in _probes:
+        _probes[key] = make_short.probe(path)
+    return _probes[key]
+
+
+def _media(mid):
+    """id → (파일 경로, 버전, 이름, 종류). job 영상은 j_<id>, 올린 영상은 u_<id>."""
+    kind, _, key = mid.partition("_")
+    if kind == "j" and key in jobs and jobs[key]["version"]:
+        j = jobs[key]
+        return j["dir"] / "short.mp4", j["version"], j["name"].rsplit(".", 1)[0], "shorts"
+    if kind == "u" and (MEDIA / key / "meta.json").exists():
+        meta = json.loads((MEDIA / key / "meta.json").read_text(encoding="utf-8"))
+        return MEDIA / key / meta["file"], int(meta["created"]), meta["name"], "upload"
+    raise HTTPException(404, "영상을 찾을 수 없음")
+
+
+def _media_item(mid):
+    path, ver, name, kind = _media(mid)
+    info = _probe(path)
+    n = max(1, min(120, int(info["duration"] + 0.999)))
+    tile_w = max(2, round(STRIP_H * info["width"] / max(info["height"], 1) / 2) * 2)
+    url = (f"/jobs/{mid[2:]}/short.mp4" if kind == "shorts" else f"/media/{mid[2:]}/{path.name}") + f"?v={ver}"
+    return {"id": mid, "name": name, "kind": kind, "url": url, **info, "frames": n, "tile_w": tile_w,
+            "strip": f"/api/media/{mid}/strip.jpg?v={ver}", "wave": f"/api/media/{mid}/wave.png?v={ver}" if info["audio"] else None,
+            "created": ver}
+
+
+@app.get("/api/media")
+def list_media():
+    ids = [f"j_{j['id']}" for j in jobs.values() if j["version"] and (j["dir"] / "short.mp4").exists()]
+    ids += [f"u_{d.name}" for d in MEDIA.iterdir() if (d / "meta.json").exists()]
+    out = []
+    for mid in ids:
+        try:
+            out.append(_media_item(mid))
+        except Exception:
+            pass
+    return sorted(out, key=lambda m: -m["created"])
+
+
+@app.post("/api/media")
+def upload_media(files: list[UploadFile]):
+    ids, skipped = [], []
+    for f in files:
+        key = uuid.uuid4().hex[:12]
+        d = MEDIA / key
+        d.mkdir()
+        path = d / ("source" + (Path(f.filename or "").suffix.lower() or ".mp4"))
+        with path.open("wb") as fp:
+            shutil.copyfileobj(f.file, fp)
+        try:
+            info = make_short.probe(path)
+            assert info["width"] and info["duration"] > 0
+        except Exception:
+            shutil.rmtree(d, ignore_errors=True)
+            skipped.append(f.filename)
+            continue
+        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time()}
+        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        ids.append(f"u_{key}")
+    return {"ids": ids, "skipped": skipped}
+
+
+@app.delete("/api/media/{mid}")
+def delete_media(mid: str):
+    if not mid.startswith("u_") or not (MEDIA / mid[2:]).is_dir():
+        raise HTTPException(404, "올린 영상만 지울 수 있어요")
+    shutil.rmtree(MEDIA / mid[2:], ignore_errors=True)
+    return {"ok": True}
+
+
+def _cached(mid, ver, name, make):
+    out = CACHE / f"{mid}_{ver}_{name}"
+    if not out.exists():
+        tmp = out.with_suffix(".tmp" + out.suffix)
+        make(tmp)
+        tmp.replace(out)
+    return FileResponse(out, headers={"Cache-Control": "max-age=31536000"})
+
+
+@app.get("/api/media/{mid}/strip.jpg")
+def media_strip(mid: str):
+    """타임라인용 썸네일 띠: 영상 전체에서 고르게 뽑은 n장을 가로로 이어 붙인 이미지."""
+    path, ver, _, _ = _media(mid)
+    item = _media_item(mid)
+    n, dur = item["frames"], item["duration"]
+    return _cached(mid, ver, "strip.jpg", lambda out: subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-vf",
+         f"fps={n / dur:.6f},scale={item['tile_w']}:{STRIP_H},tile={n}x1", "-frames:v", "1", "-q:v", "4", str(out)],
+        check=True))
+
+
+@app.get("/api/media/{mid}/wave.png")
+def media_wave(mid: str):
+    path, ver, _, _ = _media(mid)
+    return _cached(mid, ver, "wave.png", lambda out: subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-filter_complex",
+         "aformat=channel_layouts=mono,showwavespic=s=3000x80:colors=#7ee2a8:scale=sqrt", "-frames:v", "1", str(out)],
+        check=True))
+
+
+@app.get("/api/editor/project")
+def get_project():
+    return json.loads(PROJECT.read_text(encoding="utf-8")) if PROJECT.exists() else {"clips": []}
+
+
+class Clip(BaseModel):
+    m: str  # 영상 id
+    i: float  # 원본에서 시작(초)
+    o: float  # 원본에서 끝(초)
+
+
+class Project(BaseModel):
+    clips: list[Clip]
+
+
+@app.put("/api/editor/project")
+def put_project(p: Project):
+    tmp = PROJECT.with_suffix(".tmp")
+    tmp.write_text(p.model_dump_json(), encoding="utf-8")
+    tmp.replace(PROJECT)
+    return {"ok": True}
+
+
+export = {"status": "idle", "progress": 0.0, "url": None, "error": None}
+
+
+def _export(clips, out):
+    """클립들을 이어 붙여 1080x1920 30fps mp4 로 내보냄 (가로 영상은 위아래 검정 여백)."""
+    W, H, FPS = make_short.W, make_short.H, make_short.FPS
+    args, chains, n = [], [], 0
+    for k, (path, info, a, b) in enumerate(clips):
+        args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
+        vi = n
+        n += 1
+        if info["audio"]:
+            ai = f"{vi}:a:0"
+        else:
+            args += ["-f", "lavfi", "-t", f"{b - a:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+            ai, n = f"{n}:a", n + 1
+        chains.append(f"[{vi}:v:0]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
+                      f"setsar=1,fps={FPS},format=yuv420p[v{k}];"
+                      f"[{ai}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
+    total = sum(b - a for _, _, a, b in clips)
+    graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(len(clips))) + \
+        f"concat=n={len(clips)}:v=1:a=1[v][a]"
+    try:
+        make_short.run_ffmpeg([*args, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *make_short.ENCODE, str(out)],
+                              total, lambda p: export.update(progress=p))
+        export.update(status="done", progress=1.0, url=f"/exports/{out.name}")
+    except Exception as e:
+        export.update(status="error", error=str(e)[:300])
+
+
+@app.post("/api/editor/export")
+def start_export(p: Project):
+    if export["status"] == "running":
+        raise HTTPException(409, "이미 내보내는 중이에요")
+    clips = []
+    for c in p.clips:
+        path, _, _, _ = _media(c.m)
+        info = _probe(path)
+        a, b = max(c.i, 0), min(c.o, info["duration"])
+        if b - a > 0.03:
+            clips.append((path, info, a, b))
+    if not clips:
+        raise HTTPException(400, "타임라인이 비어 있어요")
+    out = EXPORTS / time.strftime("edit_%Y%m%d_%H%M%S.mp4")
+    export.update(status="running", progress=0.0, url=None, error=None)
+    threading.Thread(target=_export, args=(clips, out), daemon=True).start()
+    return {"ok": True}
+
+
+@app.get("/api/editor/export")
+def export_status():
+    return export
+
 
 app.mount("/jobs", StaticFiles(directory=JOBS), name="jobs")
+app.mount("/media", StaticFiles(directory=MEDIA), name="media")
+app.mount("/exports", StaticFiles(directory=EXPORTS), name="exports")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)

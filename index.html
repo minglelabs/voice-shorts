@@ -12,6 +12,11 @@
          font:15px/1.5 "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif; }
   main { max-width:1140px; margin:0 auto; padding:32px 24px; display:grid; grid-template-columns:1fr 360px; gap:28px; }
   h1 { grid-column:1/-1; margin:0; font-size:22px; }
+  h1 { display:flex; align-items:baseline; gap:8px; }
+  .tabs { margin-left:auto; display:flex; gap:4px; }
+  .tabs a { padding:6px 12px; border-radius:8px; color:var(--muted); text-decoration:none; font-size:14px; font-weight:400; }
+  .tabs a.on { background:#222226; color:#fff; }
+  .tabs a:hover { color:#fff; }
   h1 small { color:var(--muted); font-weight:400; font-size:14px; margin-left:8px; }
   label { display:block; font-size:13px; color:var(--muted); margin:20px 0 6px; }
   #drop { border:1.5px dashed var(--line); border-radius:12px; padding:24px; text-align:center; cursor:pointer;
@@ -83,7 +88,8 @@
 </head>
 <body>
 <main>
-  <h1>voice-shorts <small>녹음 파일 → 검정 배경 흰 자막 9:16 쇼츠</small></h1>
+  <h1>voice-shorts <small>녹음 파일 → 검정 배경 흰 자막 9:16 쇼츠</small>
+    <nav class="tabs"><a href="/" class="on">쇼츠 만들기</a><a href="/editor">편집기</a></nav></h1>
 
   <section>
     <div id="drop">
@@ -123,6 +129,7 @@
     <video id="video" controls playsinline hidden></video>
     <div class="dl" id="dl" hidden>
       <a id="dlVideo">영상(mp4) 받기</a>
+      <a id="toEditor">편집기에서 열기</a>
     </div>
   </aside>
 </main>
@@ -223,6 +230,7 @@ function drawPreview(j) {
   if (!v.src.endsWith(j.video)) { v.src = j.video; v.poster = j.thumbnail; }
   const base = j.name.replace(/\.[^.]+$/, '');
   $('dlVideo').href = j.video; $('dlVideo').download = base + '.mp4';
+  $('toEditor').href = '/editor?add=j_' + j.id;
 }
 
 function select(id) {

@@ -236,24 +236,47 @@ def render(audio, phrases, thumb_lines, out, size=92, font=None, on_progress=Non
     vf = (f"[0][1]overlay=eof_action=pass[v0];"
           f"[v0]ass={ass}:fontsdir={font.parent}[v];"
           f"[2:a:0]atrim=start={cut_a:.3f}:end={cut_b:.3f},asetpts=PTS-STARTPTS,adelay={int(INTRO * 1000)}:all=1[a]")
-    proc = subprocess.Popen([
-        "ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+    run_ffmpeg([
         "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}:d={total}",
         "-loop", "1", "-framerate", str(FPS), "-t", str(INTRO), "-i", str(thumb),
         "-i", str(audio),
         "-filter_complex", vf, "-map", "[v]", "-map", "[a]", "-t", str(total),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
-        # 휴대폰 편집기(유튜브 앱 등) 호환: 1초마다 키프레임, B프레임 없음, 최소 비트레이트 보장
-        "-profile:v", "high", "-level", "4.1", "-bf", "0", "-g", str(FPS), "-keyint_min", str(FPS),
-        "-sc_threshold", "0", "-x264-params", "vbv-maxrate=8000:vbv-bufsize=16000", "-tag:v", "avc1",
-        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
-        str(out / "short.mp4"),
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        *ENCODE, str(out / "short.mp4"),
+    ], total, on_progress)
+
+
+# 휴대폰 편집기(유튜브 앱 등) 호환: 1초마다 키프레임, B프레임 없음, 최소 비트레이트 보장, 스테레오 48kHz
+ENCODE = [
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", str(FPS),
+    "-profile:v", "high", "-level", "4.1", "-bf", "0", "-g", str(FPS), "-keyint_min", str(FPS),
+    "-sc_threshold", "0", "-x264-params", "vbv-maxrate=8000:vbv-bufsize=16000", "-tag:v", "avc1",
+    "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
+]
+
+
+def run_ffmpeg(args, total, on_progress=None):
+    """ffmpeg 실행. total(초) 기준 진행률을 on_progress(0~1)로 알림."""
+    proc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1", *args],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for line in proc.stdout:
         if on_progress and line.startswith("out_time_us=") and line[12:].strip().isdigit():
-            on_progress(min(int(line[12:]) / 1e6 / total, 1.0))
+            on_progress(min(int(line[12:]) / 1e6 / max(total, 0.1), 1.0))
     if proc.wait() != 0:
         raise RuntimeError("ffmpeg 실패: " + proc.stderr.read()[-500:])
+
+
+def probe(path):
+    """{duration, width, height, audio} — 영상 스트림이 없으면 width=0."""
+    info = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
+         "-of", "json", str(path)]))
+    v = next((s for s in info.get("streams", []) if s["codec_type"] == "video"), None)
+    w, h = (v["width"], v["height"]) if v else (0, 0)
+    rot = v and (v.get("tags", {}).get("rotate") or next((d.get("rotation") for d in v.get("side_data_list", [])), 0))
+    if rot and abs(int(float(rot))) % 180 == 90:  # 휴대폰 세로 영상
+        w, h = h, w
+    return {"duration": float(info["format"].get("duration", 0)), "width": w, "height": h,
+            "audio": any(s["codec_type"] == "audio" for s in info.get("streams", []))}
 
 
 def main():
