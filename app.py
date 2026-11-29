@@ -425,6 +425,8 @@ class Text(BaseModel):  # 화면 위 글자 (텍스트 트랙)
     size: float = 1.0  # 1 = 짧은 변의 8%
     color: str = "#ffffff"
     box: bool = False  # 검정 반투명 배경
+    tl: list[str] = []  # 아래에 붙일 번역 언어
+    tr: dict[str, str] = {}  # 언어 → 번역문
 
 
 class Project(BaseModel):
@@ -992,6 +994,32 @@ def _start_sub_job(pid, target, *args):
     return st
 
 
+class TranslateReq(BaseModel):
+    text: str
+    langs: list[str]
+
+
+@app.post("/api/translate")
+def translate_text(req: TranslateReq):
+    """화면 텍스트 번역 (원문 언어는 자동). 줄바꿈 유지."""
+    langs = [l for l in dict.fromkeys(req.langs) if l in LANGS][:3]
+    if not req.text.strip() or not langs:
+        return {"tr": {}}
+    try:
+        _llm_ready()
+        out = {}
+        for lang in langs:
+            out[lang] = _chat(
+                f"You translate short on-screen captions of a short-form video into {LANGS[lang]}. "
+                "Detect the source language yourself. If the caption is already in the target language, return it unchanged. "
+                "Translate naturally and concisely like a native speaker would write a video caption. "
+                "Keep the same line breaks (same number of lines). Reply with the translation only, no quotes or notes.",
+                req.text.strip()[:500], json_mode=False).strip().strip('"')
+        return {"tr": out}
+    except Exception as e:
+        raise HTTPException(503, f"번역 실패: {str(e)[:200]}")
+
+
 @app.post("/api/projects/{pid}/subs/make")
 def make_subs(pid: str, req: MakeSubs):
     p = _pload(pid)
@@ -1043,11 +1071,17 @@ def _write_ass(subs, W, H, out, texts=()):
     maxw = W * 0.92
     events = []
     tname = _font_for("ko")[0]
+    def esc(t):
+        return "\\N".join(l.replace("{", "(").replace("}", ")").replace("\\", "/") for l in t.strip().split("\n"))
     for lane, tx in texts:
-        body = "\\N".join(l.replace("{", "(").replace("}", ")").replace("\\", "/") for l in tx.text.strip().split("\n"))
+        body = esc(tx.text)
         if not body:
             continue
         fs = max(8, round(min(W, H) * 0.08 * min(max(tx.size, 0.2), 5)))
+        for lang in tx.tl:  # 번역 줄: 작게, 언어에 맞는 글꼴
+            t = esc(tx.tr.get(lang, "")) if lang in LANGS else ""
+            if t:
+                body += f"\\N{{\\fn{_font_for(lang)[0]}\\fs{round(fs * 0.62)}}}" + t.replace("\\N", f"\\N{{\\fs{round(fs * 0.62)}}}")
         x, y = round(min(max(tx.x, 0), 1) * W), round(min(max(tx.y, 0), 1) * H)
         style = "Box" if tx.box else "Txt"
         bord = round(fs * 0.25) if tx.box else max(2, round(fs * 0.06))
