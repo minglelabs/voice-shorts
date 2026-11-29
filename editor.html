@@ -302,6 +302,7 @@
       <kbd>Q</kbd> 왼쪽 삭제 · <kbd>W</kbd> 오른쪽 삭제<br>
       <kbd>Delete</kbd> 선택한 클립 삭제 · <kbd>C</kbd> 크롭<br>
       <kbd>⌘A</kbd> 전체 선택 · <kbd>⌘</kbd>/<kbd>⇧</kbd>+클릭 여러 개<br>
+      <kbd>⌘C</kbd> 복사 · <kbd>⌘X</kbd> 잘라내기 · <kbd>⌘V</kbd> 붙여넣기 · <kbd>⌘D</kbd> 복제<br>
       빈 곳에서 끌기 = 범위 선택 · <kbd>Esc</kbd> 선택 해제<br>
       <kbd>⌘Z</kbd> 되돌리기 · <kbd>⇧⌘Z</kbd> 다시하기<br>
       <kbd>←</kbd><kbd>→</kbd> 1프레임 · <kbd>⇧</kbd>+화살표 1초<br>
@@ -436,6 +437,42 @@ function deleteSel() {  // 선택한 클립(여러 개 가능) 삭제
   const first = clips.findIndex(c => ks.has(c.k)), s0 = startOf(first);
   commit(() => { clips = clips.filter(c => !ks.has(c.k)); setSel(null); if (T > s0) T = s0; });
   if (ks.size > 1) toast(`클립 ${ks.size}개를 지웠어요`);
+}
+// 복사/잘라내기/붙여넣기: 다른 프로젝트·탭에서도 붙여넣을 수 있게 localStorage 에 보관
+function copySel(cut) {
+  const cs = selClips();
+  if (!cs.length) return toast('복사할 클립을 먼저 눌러 선택하세요');
+  localStorage.setItem('vs-clipboard', JSON.stringify(cs.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null }))));
+  if (cut) { deleteSel(); toast(`클립 ${cs.length}개 잘라냄 · ⌘V 로 붙여넣기`); }
+  else toast(`클립 ${cs.length}개 복사 · 재생 위치에 ⌘V 로 붙여넣기`);
+}
+function pasteAt(at, list) {
+  const cs = list.filter(c => media[c.m] && media[c.m].kind !== 'pending');
+  if (!cs.length) return toast(list.length ? '붙여넣을 영상이 없어졌어요' : '먼저 ⌘C 로 클립을 복사하세요');
+  const add = [...new Set(cs.map(c => c.m))].filter(id => !pmedia.includes(id));
+  if (add.length) setPmedia([...pmedia, ...add]);  // 다른 프로젝트에서 복사한 영상도 이 프로젝트에 담김
+  commit(() => {
+    const nc = cs.map(c => ({ ...c, k: uid(), c: c.c ? { ...c.c } : null }));
+    clips.splice(at, 0, ...nc);
+    sels = new Set(nc.map(c => c.k)); sel = nc[nc.length - 1].k;
+    T = startOf(at) + nc.reduce((a, c) => a + len(c), 0);  // 붙여넣은 끝으로
+  });
+  follow();
+  toast(`클립 ${cs.length}개 붙여넣음`);
+}
+function paste() {  // 재생 위치에: 클립 경계면 그 자리, 클립 중간이면 그 클립 뒤
+  let at = 0;
+  if (clips.length) {
+    const k = clipAt(T);
+    at = T >= total() - 1e-3 ? clips.length : Math.abs(T - startOf(k)) < 1e-3 ? k : k + 1;
+  }
+  pasteAt(at, JSON.parse(localStorage.getItem('vs-clipboard') || '[]'));
+}
+function duplicateSel() {  // 고른 클립들을 마지막 고른 클립 바로 뒤에 복제
+  const cs = selClips();
+  if (!cs.length) return toast('복제할 클립을 먼저 눌러 선택하세요');
+  const last = clips.findIndex(c => c.k === cs[cs.length - 1].k);
+  pasteAt(last + 1, cs.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null })));
 }
 function selectAll() { sels = new Set(clips.map(c => c.k)); sel = clips.length ? clips[0].k : null; render(); drawSpeed(); }
 function addMedia(mid, at = clips.length) {
@@ -960,6 +997,10 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); playing ? stop() : play(); }
   else if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.code === 'KeyB') { e.preventDefault(); split(); }
+  else if (mod && area !== 'bin' && e.code === 'KeyC') { e.preventDefault(); copySel(false); }
+  else if (mod && area !== 'bin' && e.code === 'KeyX') { e.preventDefault(); copySel(true); }
+  else if (mod && e.code === 'KeyV') { e.preventDefault(); paste(); }
+  else if (mod && area !== 'bin' && e.code === 'KeyD') { e.preventDefault(); duplicateSel(); }
   else if (mod && e.code === 'KeyA') { e.preventDefault(); area === 'bin' ? selectAllMedia() : selectAll(); }
   else if (mod) return;
   else if (e.code === 'KeyS') split();
