@@ -416,7 +416,19 @@ class Clip(BaseModel):
     t: float = 0.0  # 위 트랙 클립: 타임라인에서 시작 위치(초). 메인 트랙은 순서대로 이어 붙여서 안 씀
 
 
+class Text(BaseModel):  # 화면 위 글자 (텍스트 트랙)
+    t: float  # 시작(타임라인 초)
+    d: float  # 길이(초)
+    text: str
+    x: float = 0.5  # 글자 덩어리 가운데 위치 (화면 대비 0~1)
+    y: float = 0.5
+    size: float = 1.0  # 1 = 짧은 변의 8%
+    color: str = "#ffffff"
+    box: bool = False  # 검정 반투명 배경
+
+
 class Project(BaseModel):
+    texts: list[list[Text]] = []  # 텍스트 트랙들 (아래 → 위, 영상들보다 위에 보임)
     clips: list[Clip]  # 메인 트랙 (순서대로 이어 붙임)
     tracks: list[list[Clip]] = []  # 위 트랙들 (아래 → 위 순서, 위 트랙이 화면 위에 올라옴)
     ratio: str = "auto"  # 화면 비율 (auto = 첫 클립 모양)
@@ -609,7 +621,8 @@ def put_project(pid: str, req: Project):
     with _plock:
         p = _pload(pid)
         d = req.model_dump()
-        p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], ratio=d["ratio"], size=d["size"])
+        p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], texts=[t for t in d["texts"] if t],
+                 ratio=d["ratio"], size=d["size"])
         used = [c["m"] for c in d["clips"]] + [c["m"] for t in d["tracks"] for c in t]
         p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"]]
         _psave(p)
@@ -1015,14 +1028,32 @@ def sub_sizes(subs, W, H):
     return [round(base if i == 0 else base * 0.78) for i in range(1 + len(subs["langs"]))]
 
 
-def _write_ass(subs, W, H, out):
-    """언어마다 한 줄. 화면 폭을 넘는 줄은 그 줄만 글자를 줄임."""
+def _ass_color(hexc):
+    h = (hexc or "#ffffff").lstrip("#")
+    h = h if len(h) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in h) else "ffffff"
+    return f"&H{h[4:6]}{h[2:4]}{h[0:2]}&".upper()  # ASS 는 BGR 순서
+
+
+def _write_ass(subs, W, H, out, texts=()):
+    """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
+    use_subs = subs["on"] and subs["cues"]
     order = [subs["src"], *subs["langs"]]
     fonts = {l: _font_for(l) for l in order}
     sizes = sub_sizes(subs, W, H)
     maxw = W * 0.92
     events = []
-    for c in subs["cues"]:
+    tname = _font_for("ko")[0]
+    for lane, tx in texts:
+        body = "\\N".join(l.replace("{", "(").replace("}", ")").replace("\\", "/") for l in tx.text.strip().split("\n"))
+        if not body:
+            continue
+        fs = max(8, round(min(W, H) * 0.08 * min(max(tx.size, 0.2), 5)))
+        x, y = round(min(max(tx.x, 0), 1) * W), round(min(max(tx.y, 0), 1) * H)
+        style = "Box" if tx.box else "Txt"
+        bord = round(fs * 0.25) if tx.box else max(2, round(fs * 0.06))
+        events.append(f"Dialogue: {lane + 1},{make_short.ass_time(tx.t)},{make_short.ass_time(tx.t + tx.d)},{style},,0,0,0,,"
+                      f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{bord}\\1c{_ass_color(tx.color)}}}{body}")
+    for c in (subs["cues"] if use_subs else []):
         parts = []
         for lang, fs in zip(order, sizes):
             t = (c["t"].get(lang) or "").replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/").strip()
@@ -1045,6 +1076,8 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Sub,{fonts[order[0]][0]},{sizes[0]},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1
+Style: Txt,{tname},80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1
+Style: Box,{tname},80,&H00FFFFFF,&H00FFFFFF,&H40000000,&H40000000,-1,0,0,0,100,100,0,0,3,20,0,5,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1101,13 +1134,13 @@ def _voice_chain(n, voice):
     return f"[{n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={voice.get('vol', 1.0):.3f},{shift}[nv]"
 
 
-def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=()):
+def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_total=0.0):
     """메인 트랙을 이어 붙이고(크롭 후 화면 비율이 다르면 검정 여백), 위 트랙 클립들을 그 시각에 겹쳐 올린 W×H 30fps mp4.
     소리는 모든 트랙 + 음성 트랙을 섞고, 자막을 구움. ovs: [(path, info, a, b, sp, crop, t0)] 아래 트랙부터."""
     FPS = make_short.FPS
     args, chains, n = _clip_inputs(clips, W, H)
     main = sum((b - a) / sp for _, _, a, b, sp, _ in clips)
-    total = max([main] + [t0 + (b - a) / sp for _, _, a, b, sp, _, t0 in ovs])
+    total = max([main, min_total] + [t0 + (b - a) / sp for _, _, a, b, sp, _, t0 in ovs])
     segs = len(clips)
     if total - main > 0.01:  # 위 트랙이 메인보다 길면 검정 화면으로 메인을 늘림
         pad = total - main
@@ -1183,18 +1216,20 @@ def start_export(pid: str, p: Project):
         raise HTTPException(409, "이미 내보내는 중이에요")
     clips = _clip_list(p)
     ovs = [o for t in p.tracks for o in sorted(_clip_list(p, t), key=lambda o: o[6])]
+    texts = [(lane, tx) for lane, row in enumerate(p.texts) for tx in row if tx.d > 0.03 and tx.text.strip()]
     if not clips and not ovs:
-        raise HTTPException(400, "타임라인이 비어 있어요")
+        raise HTTPException(400, "영상을 하나 이상 넣어 주세요")
     safe = "".join(ch for ch in saved["name"] if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "edit"
     out = EXPORTS / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
     W, H = _canvas(p)
     subs = _subs(saved)
     ass = None
-    if subs["on"] and subs["cues"]:
+    if (subs["on"] and subs["cues"]) or texts:
         ass = CACHE / f"subs_{pid}.ass"
-        _write_ass(subs, W, H, ass)
+        _write_ass(subs, W, H, ass, texts)
     st.update(status="running", progress=0.0, url=None, error=None)
-    threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass, ovs),
+    threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass, ovs,
+                                                   max([tx.t + tx.d for _, tx in texts], default=0.0)),
                      daemon=True).start()
     return {"ok": True}
 

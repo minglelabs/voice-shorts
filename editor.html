@@ -88,7 +88,7 @@
                 color:#555; font-size:13px; padding:20px; }
 
   /* 오른쪽 */
-  .side { border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .side { border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:10px; overflow:auto; min-height:0; }
   .side h3 { margin:0 0 2px; font-size:13px; color:var(--muted); font-weight:500; }
   .big { font-size:22px; font-variant-numeric:tabular-nums; }
   button.primary { width:100%; padding:12px; border:0; border-radius:10px; background:#fff; color:#000; font-family:inherit;
@@ -143,6 +143,25 @@
   #newzone.hot { background:#7ee2a822; border-color:var(--sel); }
   .orow.hot { background:#7ee2a814; }
   .layer { position:absolute; overflow:hidden; }
+  /* 텍스트 */
+  #txl { position:absolute; left:0; right:0; top:62px; }
+  .trow { position:absolute; left:0; right:0; height:26px; background:#141218; border-top:1px solid #1d1d21; }
+  .tx { position:absolute; height:26px; border-radius:5px; background:#3a2a57; border:1px solid #7b5cc4; color:#e6dcff; font-size:11.5px;
+        line-height:24px; padding:0 12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:grab; }
+  .tx.sel { border:2px solid #fff; line-height:22px; }
+  .tx.drag { opacity:.75; z-index:5; cursor:grabbing; }
+  .tx .h { position:absolute; top:0; bottom:0; width:8px; cursor:ew-resize; }
+  .tx .h.l { left:0; } .tx .h.r { right:0; }
+  .tx.sel .h { background:#fff; }
+  #texts { position:absolute; inset:0; z-index:15; pointer-events:none; overflow:hidden; }
+  .tbox { position:absolute; transform:translate(-50%, -50%); white-space:pre; text-align:center; font-weight:700; line-height:1.2;
+          font-family:"Pretendard", "Apple SD Gothic Neo", sans-serif; paint-order:stroke fill; pointer-events:auto; cursor:move;
+          border-radius:4px; }
+  .tbox.sel { outline:1px dashed #fff; outline-offset:4px; }
+  #txPanel textarea { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:6px 8px; font:inherit;
+                      font-size:13px; resize:vertical; width:100%; }
+  #txColors .chip { width:24px; height:24px; padding:0; border-radius:50%; }
+  #txColors .chip.on { outline:2px solid var(--sel); outline-offset:1px; }
   .layer video, .layer img { position:absolute; display:block; object-fit:fill; }
   .clip { position:absolute; top:0; height:100%; border-radius:6px; overflow:hidden; background:#1b1b1f;
           cursor:grab; }
@@ -278,6 +297,7 @@
       <div id="cropui" hidden><div id="crect"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i>
         <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div>
       <div id="layers"></div>
+      <div id="texts"></div>
       <div id="subov"></div>
       <audio id="va" preload="auto"></audio>
       <div class="ph" id="emptyPv"><div>왼쪽 영상의 + 를 누르거나<br>타임라인으로 끌어다 놓으세요</div></div>
@@ -314,13 +334,28 @@
       <div class="exp-st" id="expSt"></div>
     </div>
     <a class="btn2" id="expDl" hidden>다시 받기</a>
+    <div class="sbox" id="txPanel" hidden>
+      <h4>텍스트</h4>
+      <textarea id="txText" rows="3" spellcheck="false" placeholder="화면에 보일 글자 (Enter = 줄바꿈)"></textarea>
+      <label>크기 <input id="txSize" type="range" min="20" max="400"></label>
+      <div class="chips" id="txColors">
+        <button class="chip" data-c="#ffffff" style="background:#ffffff"></button>
+        <button class="chip" data-c="#ffe14d" style="background:#ffe14d"></button>
+        <button class="chip" data-c="#7ee2a8" style="background:#7ee2a8"></button>
+        <button class="chip" data-c="#6cb6ff" style="background:#6cb6ff"></button>
+        <button class="chip" data-c="#ff6b6b" style="background:#ff6b6b"></button>
+        <button class="chip" data-c="#000000" style="background:#000000;border-color:#555"></button>
+      </div>
+      <label><input type="checkbox" id="txBox"> 검정 배경 상자</label>
+      <div class="muted">화면에서 글자를 끌어 옮기고, 타임라인에서 길이를 조절하세요</div>
+    </div>
     <div class="keys">
       <kbd>Space</kbd> 재생/정지<br>
       <kbd>S</kbd> 또는 <kbd>⌘B</kbd> 분할<br>
       <kbd>Q</kbd> 왼쪽 삭제 · <kbd>W</kbd> 오른쪽 삭제<br>
       <kbd>Delete</kbd> 선택한 클립 삭제 · <kbd>C</kbd> 크롭<br>
       <kbd>⌘A</kbd> 전체 선택 · <kbd>⌘</kbd>/<kbd>⇧</kbd>+클릭 여러 개<br>
-      클립을 메인 위로 끌기 = 겹치는 트랙<br>
+      클립을 메인 위로 끌기 = 겹치는 트랙 · <kbd>T</kbd> 텍스트<br>
       <kbd>⌘C</kbd> 복사 · <kbd>⌘X</kbd> 잘라내기 · <kbd>⌘V</kbd> 붙여넣기 · <kbd>⌘D</kbd> 복제<br>
       빈 곳에서 끌기 = 범위 선택 · <kbd>Esc</kbd> 선택 해제<br>
       <kbd>⌘Z</kbd> 되돌리기 · <kbd>⇧⌘Z</kbd> 다시하기<br>
@@ -340,6 +375,7 @@
   <button id="delR" title="재생 위치 오른쪽 삭제 (W)">⇥ 오른쪽 삭제</button>
   <button id="del" title="선택한 클립 삭제 (Delete)">🗑 삭제</button><span id="selN"></span>
   <button id="crop" title="선택한 클립(없으면 재생 위치의 클립) 크롭 (C)">⛶ 크롭</button>
+  <button id="addTx" title="재생 위치에 텍스트 넣기 (T)">T 텍스트</button>
   <span class="time"><button id="play" title="재생/정지 (Space)">▶</button></span>
   <span class="time" style="margin:0"><b id="cur">0:00.0</b> / <span id="tot2">0:00.0</span></span>
   <span class="time" style="margin-left:auto"></span>
@@ -359,6 +395,7 @@
   <div id="inner">
     <canvas id="ruler" height="26"></canvas>
     <div id="newzone">여기 놓으면 새 트랙 (위에 겹쳐 보임)</div>
+    <div id="txl"></div>
     <div id="ovl"></div>
     <div id="track"></div>
     <div id="sublane"></div>
@@ -396,7 +433,20 @@ const len = c => (c.o - c.i) / sp(c);  // 타임라인에서 차지하는 길이
 const mainLen = () => clips.reduce((s, c) => s + len(c), 0);
 let tracks = [];         // 위 트랙들 [[{k,m,i,o,s,c,t}]] 아래 → 위. t = 타임라인 시작(초)
 const allClips = () => [...clips, ...tracks.flat()];
-const total = () => Math.max(mainLen(), ...tracks.flat().map(c => c.t + len(c)));
+let texts = [];          // 텍스트 트랙들 [[{k,t,d,text,x,y,size,color,box}]] 아래 → 위 (영상 위에 보임)
+const allTexts = () => texts.flat();
+function findText(k) { for (let ln = 0; ln < texts.length; ln++) { const i = texts[ln].findIndex(x => x.k === k); if (i >= 0) return { x: texts[ln][i], ln, i }; } return null; }
+const total = () => Math.max(mainLen(), ...tracks.flat().map(c => c.t + len(c)), ...allTexts().map(x => x.t + x.d));
+const textFits = (row, t, d) => row.every(x => x.t + x.d <= t + 1e-6 || x.t >= t + d - 1e-6);
+function placeText(x, ln, t) {  // 텍스트 트랙 ln 에 t 초로, 겹치면 위 트랙(없으면 새 트랙)
+  x.t = Math.max(0, t);
+  if (ln === 'new') ln = texts.length;
+  for (let j = ln; j < texts.length; j++)
+    if (textFits(texts[j], x.t, x.d)) { texts[j].push(x); texts[j].sort((a, b) => a.t - b.t); return j; }
+  texts.push([x]);
+  return texts.length - 1;
+}
+const pruneTexts = () => { texts = texts.filter(r => r.length); };
 function findClip(k) {  // → { c, tr: -1(메인) | 트랙 번호, idx }
   let idx = clips.findIndex(c => c.k === k);
   if (idx >= 0) return { c: clips[idx], tr: -1, idx };
@@ -433,7 +483,7 @@ function clipAt(t) {  // t 위치의 클립 번호 (끝이면 마지막)
   return clips.length - 1;
 }
 let ratio = 'auto';      // 화면 비율: auto(첫 클립 모양) | "9:16" ...
-const snapshot = () => JSON.stringify({ clips, tracks, sel, sels: [...sels], T, ratio });
+const snapshot = () => JSON.stringify({ clips, tracks, texts, sel, sels: [...sels], T, ratio });
 function commit(fn) {  // 되돌리기 기록을 남기고 변경
   undoStack.push(snapshot()); redoStack = [];
   if (undoStack.length > 200) undoStack.shift();
@@ -441,15 +491,19 @@ function commit(fn) {  // 되돌리기 기록을 남기고 변경
   T = Math.min(T, total());
   changed();
 }
-function restore(snap) { const s = JSON.parse(snap); clips = s.clips; tracks = s.tracks || []; sel = s.sel; sels = new Set(s.sels || (s.sel ? [s.sel] : [])); ratio = s.ratio || 'auto'; T = Math.min(s.T, total()); changed(); }
+function restore(snap) { const s = JSON.parse(snap); clips = s.clips; tracks = s.tracks || []; texts = s.texts || []; sel = s.sel; sels = new Set(s.sels || (s.sel ? [s.sel] : [])); ratio = s.ratio || 'auto'; T = Math.min(s.T, total()); changed(); }
 function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
 function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
 
 const projectJSON = () => ({ ratio, size: canvasWH(), clips: clips.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null })),
-  tracks: tracks.map(t => t.map(({ m, i, o, s, c, t: at }) => ({ m, i, o, s: s || 1, c: c || null, t: at }))) });
+  tracks: tracks.map(t => t.map(({ m, i, o, s, c, t: at }) => ({ m, i, o, s: s || 1, c: c || null, t: at }))),
+  texts: texts.map(r => r.map(({ k, ...x }) => x)) });
 let saveTimer;
 function changed() {
   stop(); render(); seek(T);
+  saveSoon();
+}
+function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => fetch(`/api/projects/${PID}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -492,10 +546,14 @@ function deleteRight() {
   commit(() => { if (w.local - w.c.i < MIN_LEN) clips.splice(w.k, 1); else w.c.o = w.local; });
 }
 function deleteSel() {  // 선택한 클립(여러 개, 위 트랙 포함) 삭제
-  const ks = new Set(allClips().filter(c => sels.has(c.k)).map(c => c.k));
+  const ks = new Set([...allClips(), ...allTexts()].filter(c => sels.has(c.k)).map(c => c.k));
   if (!ks.size) return toast('지울 클립을 먼저 눌러 선택하세요');
   const first = clips.findIndex(c => ks.has(c.k)), s0 = first >= 0 ? startOf(first) : T;
-  commit(() => { clips = clips.filter(c => !ks.has(c.k)); tracks = tracks.map(t => t.filter(c => !ks.has(c.k))); pruneTracks(); setSel(null); if (T > s0) T = s0; });
+  commit(() => {
+    clips = clips.filter(c => !ks.has(c.k)); tracks = tracks.map(t => t.filter(c => !ks.has(c.k))); pruneTracks();
+    texts = texts.map(r => r.filter(x => !ks.has(x.k))); pruneTexts();
+    setSel(null); if (T > s0) T = s0;
+  });
   if (ks.size > 1) toast(`클립 ${ks.size}개를 지웠어요`);
 }
 // 복사/잘라내기/붙여넣기: 다른 프로젝트·탭에서도 붙여넣을 수 있게 localStorage 에 보관
@@ -529,6 +587,15 @@ function paste() {  // 재생 위치에: 클립 경계면 그 자리, 클립 중
   pasteAt(at, JSON.parse(localStorage.getItem('vs-clipboard') || '[]'));
 }
 function duplicateSel() {  // 고른 클립들을 마지막 고른 클립 바로 뒤에 복제
+  const txs = allTexts().filter(x => sels.has(x.k));
+  if (txs.length) {  // 텍스트: 바로 뒤에 같은 트랙으로
+    commit(() => {
+      const nk = [];
+      for (const x of txs) { const d = { ...x, k: uid() }; placeText(d, findText(x.k).ln, x.t + x.d); nk.push(d.k); }
+      sels = new Set(nk); sel = nk[nk.length - 1];
+    });
+    return;
+  }
   const ocs = tracks.flat().filter(c => sels.has(c.k));
   if (ocs.length) {  // 위 트랙 클립: 바로 뒤에 같은 트랙으로
     commit(() => {
@@ -543,7 +610,7 @@ function duplicateSel() {  // 고른 클립들을 마지막 고른 클립 바로
   const last = clips.findIndex(c => c.k === cs[cs.length - 1].k);
   pasteAt(last + 1, cs.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null })));
 }
-function selectAll() { sels = new Set(allClips().map(c => c.k)); sel = clips.length ? clips[0].k : null; render(); drawSpeed(); }
+function selectAll() { sels = new Set([...allClips(), ...allTexts()].map(c => c.k)); sel = clips.length ? clips[0].k : null; render(); drawSpeed(); }
 function addMedia(mid, at = clips.length) {
   const m = media[mid];
   if (!m) return;
@@ -587,9 +654,33 @@ function clipEl(c, parent, cls) {
   } else wv.style.backgroundImage = 'none';
   return e;
 }
+const TROW = 26;  // 텍스트 트랙 줄 높이
+const textsH = () => texts.length * (TROW + GAP);
+function renderTexts() {  // 텍스트 트랙 (맨 위 줄들)
+  const txl = $('txl'), n = texts.length, keep = new Set();
+  txl.querySelectorAll('.trow').forEach(r => { if (+r.dataset.t >= n) r.remove(); });
+  for (let ln = 0; ln < n; ln++) {
+    const top = (n - 1 - ln) * (TROW + GAP);
+    let row = txl.querySelector(`.trow[data-t="${ln}"]`);
+    if (!row) { row = document.createElement('div'); row.className = 'trow'; row.dataset.t = ln; txl.prepend(row); }
+    row.style.top = top + 'px';
+    for (const x of texts[ln]) {
+      let e = txl.querySelector(`:scope > .tx[data-k="${x.k}"]`);
+      if (!e) { e = document.createElement('div'); e.className = 'tx'; e.dataset.k = x.k; e.innerHTML = '<span></span><div class="h l"></div><div class="h r"></div>'; txl.append(e); }
+      e.style.left = PAD + x.t * pps + 'px'; e.style.top = top + 'px'; e.style.width = Math.max(x.d * pps, 6) + 'px';
+      e.querySelector('span').textContent = 'T  ' + (x.text.replace(/\n/g, ' ') || '(빈 텍스트)');
+      e.classList.toggle('sel', sels.has(x.k));
+      keep.add(x.k);
+    }
+  }
+  txl.querySelectorAll(':scope > .tx').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
+  drawTexts(); drawTxPanel();
+}
 function renderTracks() {  // 위 트랙 줄과 클립 (위 트랙일수록 위쪽 줄)
+  renderTexts();
   const ovl = $('ovl'), n = tracks.length;
-  tl.style.setProperty('--ov', 6 + n * (ROW + GAP) + 'px');
+  ovl.style.top = OV_TOP + textsH() + 'px';
+  tl.style.setProperty('--ov', 6 + textsH() + n * (ROW + GAP) + 'px');
   const keep = new Set();
   ovl.querySelectorAll('.orow').forEach(r => { if (+r.dataset.t >= n) r.remove(); });
   for (let ti = 0; ti < n; ti++) {
@@ -609,7 +700,9 @@ function rowAt(clientY) {  // 마우스 높이 → 'main' | 위 트랙 번호 | 
   const y = clientY - tl.getBoundingClientRect().top, n = tracks.length;
   if (y < 38) return null;
   if (y < OV_TOP) return 'new';
-  if (y < OV_TOP + n * (ROW + GAP)) return Math.max(0, n - 1 - Math.floor((y - OV_TOP) / (ROW + GAP)));
+  const th = textsH();
+  if (y < OV_TOP + th) return { tx: Math.max(0, texts.length - 1 - Math.floor((y - OV_TOP) / (TROW + GAP))) };
+  if (y < OV_TOP + th + n * (ROW + GAP)) return Math.max(0, n - 1 - Math.floor((y - OV_TOP - th) / (ROW + GAP)));
   return 'main';
 }
 function render() {
@@ -703,7 +796,7 @@ function placePlayhead() {
   const x = PAD + T * pps;
   $('ph').style.left = x + 'px'; $('phHit').style.left = x + 'px';
   $('cur').textContent = tc(T);
-  drawSub(); syncOverlays();
+  drawSub(); syncOverlays(); drawTexts();
 }
 function follow() {  // 재생 중 재생 위치가 화면 밖으로 나가면 따라감
   const x = PAD + T * pps - tl.scrollLeft;
@@ -775,6 +868,73 @@ function syncOverlays(relayout) {
     }
   });
 }
+// ---------- 화면 위 텍스트 ----------
+function addText() {
+  stop();
+  const x = { k: uid(), t: Math.min(T, Math.max(total() - 0.5, 0)), d: 3, text: '텍스트', x: 0.5, y: 0.5, size: 1, color: '#ffffff', box: false };
+  commit(() => { placeText(x, 0, x.t); setSel(x.k); });
+  setTimeout(() => { $('txText').focus(); $('txText').select(); }, 0);
+}
+$('addTx').onclick = addText;
+function drawTexts() {
+  const box = $('texts'), [cw, ch] = canvasWH(), sw = $('screen').clientWidth, sc = sw / cw;
+  const vis = [];
+  texts.forEach((row, ln) => row.forEach(x => { if (T >= x.t && T < x.t + x.d) vis.push([x, ln]); }));
+  const keep = new Set(vis.map(([x]) => x.k));
+  box.querySelectorAll('.tbox').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
+  for (const [x, ln] of vis) {  // 위 트랙일수록 위에 보임
+    let e = box.querySelector(`.tbox[data-k="${x.k}"]`);
+    if (!e) { e = document.createElement('div'); e.className = 'tbox'; e.dataset.k = x.k; box.append(e); }
+    e.style.zIndex = ln + 1;
+    const fs = Math.min(cw, ch) * 0.08 * x.size * sc;
+    if (e.textContent !== x.text) e.textContent = x.text;
+    Object.assign(e.style, { left: x.x * 100 + '%', top: x.y * 100 + '%', fontSize: fs + 'px', color: x.color,
+      webkitTextStroke: x.box ? '0' : `${Math.max(1.5, fs * 0.12)}px ${x.color.toLowerCase() === '#000000' ? '#fff' : '#000'}`,
+      background: x.box ? 'rgba(0,0,0,.75)' : 'none', padding: x.box ? fs * 0.25 + 'px ' + fs * 0.35 + 'px' : '0' });
+    e.classList.toggle('sel', sels.has(x.k));
+  }
+}
+let tdrag = null, txSnap = null;
+function txLive(fn) { if (!txSnap) txSnap = snapshot(); fn(); renderTexts(); saveSoon(); }
+function txEnd() { if (txSnap && txSnap !== snapshot()) { undoStack.push(txSnap); redoStack = []; render(); } txSnap = null; }
+$('texts').addEventListener('pointerdown', e => {
+  const el = e.target.closest('.tbox');
+  if (!el || e.button !== 0 || crop) return;
+  e.stopPropagation(); stop();
+  const f = findText(el.dataset.k), r = $('screen').getBoundingClientRect();
+  setSel(f.x.k); area = 'tl'; render();
+  tdrag = { x: f.x, ox: (e.clientX - r.left) / r.width - f.x.x, oy: (e.clientY - r.top) / r.height - f.x.y };
+  el.setPointerCapture(e.pointerId);
+});
+$('texts').addEventListener('pointermove', e => {
+  if (!tdrag) return;
+  const r = $('screen').getBoundingClientRect();
+  let nx = (e.clientX - r.left) / r.width - tdrag.ox, ny = (e.clientY - r.top) / r.height - tdrag.oy;
+  if (Math.abs(nx - 0.5) < 0.015) nx = 0.5;  // 가운데에 착
+  if (Math.abs(ny - 0.5) < 0.015) ny = 0.5;
+  txLive(() => { tdrag.x.x = Math.min(Math.max(nx, 0), 1); tdrag.x.y = Math.min(Math.max(ny, 0), 1); });
+});
+$('texts').addEventListener('pointerup', () => { if (tdrag) { tdrag = null; txEnd(); } });
+$('texts').addEventListener('dblclick', e => { if (e.target.closest('.tbox')) { $('txText').focus(); $('txText').select(); } });
+function selText() { const ks = [...sels]; return ks.length === 1 ? (findText(ks[0]) || {}).x : null; }
+function drawTxPanel() {
+  const x = selText();
+  $('txPanel').hidden = !x;
+  if (!x) return;
+  if (document.activeElement !== $('txText')) $('txText').value = x.text;
+  if (!txSnap) $('txSize').value = Math.round(x.size * 100);
+  $('txBox').checked = x.box;
+  document.querySelectorAll('#txColors .chip').forEach(b => b.classList.toggle('on', b.dataset.c === x.color));
+}
+$('txText').oninput = () => { const x = selText(); if (x) txLive(() => { x.text = $('txText').value; }); };
+$('txText').onchange = txEnd;
+$('txText').onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') $('txText').blur(); };
+$('txSize').oninput = () => { const x = selText(); if (x) txLive(() => { x.size = $('txSize').value / 100; }); };
+$('txSize').onchange = txEnd;
+$('txBox').onchange = () => { const x = selText(); if (x) { txLive(() => { x.box = $('txBox').checked; }); txEnd(); } };
+document.querySelectorAll('#txColors .chip').forEach(b => b.onclick = () => { const x = selText(); if (x) { txLive(() => { x.color = b.dataset.c; }); txEnd(); } });
+new ResizeObserver(() => drawTexts()).observe($('screen'));
+
 const inMain = () => clips.length && (T < mainLen() - 1e-6 || mainLen() >= total() - 1e-6);
 let mainDone = false, clockT0 = 0;  // 메인 트랙이 끝난 뒤(위 트랙만 남음)엔 시계로 재생
 let seekBusy = false, seekNext = null;
@@ -864,9 +1024,23 @@ let drag = null;
 tl.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   if (crop) return toast('크롭을 적용하거나 취소한 뒤에 편집할 수 있어요');
-  const clipEl = e.target.closest('.clip');
+  const clipEl = e.target.closest('.clip'), txEl = e.target.closest('.tx');
   const mod = e.metaKey || e.ctrlKey;
   stop();
+  if (txEl) {  // 텍스트 블록: 고르기 / 시간·트랙 옮기기 / 길이 조절
+    const k = txEl.dataset.k, f = findText(k);
+    if (mod) { sels.has(k) ? sels.delete(k) : sels.add(k); sel = k; render(); return; }
+    if (e.target.classList.contains('h')) {
+      setSel(k);
+      drag = { type: 'ttrim', x: f.x, side: e.target.classList.contains('l') ? 'l' : 'r', cx: e.clientX, t: f.x.t, d: f.x.d, snap: snapshot() };
+    } else {
+      setSel(k);
+      drag = { type: 'tmove', k, el: txEl, cx: e.clientX, cy: e.clientY, t: f.x.t, moved: false };
+    }
+    render();
+    tl.setPointerCapture(e.pointerId);
+    return;
+  }
   if (e.target.classList.contains('h')) {  // 가장자리 다듬기
     const c = findClip(clipEl.dataset.k).c;
     setSel(c.k);
@@ -909,7 +1083,7 @@ function boxSelect(d, e) {
   $('box').hidden = false;
   const t1 = (x1 - r.left + tl.scrollLeft - PAD) / pps, t2 = (x2 - r.left + tl.scrollLeft - PAD) / pps;
   sels = new Set(d.add ? d.base : []);
-  tl.querySelectorAll('.clip').forEach(el => {
+  tl.querySelectorAll('.clip, .tx').forEach(el => {
     const b = el.getBoundingClientRect();
     if (b.left < x2 && b.right > x1 && b.top < y2 && b.bottom > y1) sels.add(el.dataset.k);
   });
@@ -918,6 +1092,26 @@ function boxSelect(d, e) {
 }
 tl.addEventListener('pointermove', e => {
   if (!drag) return;
+  if (drag.type === 'ttrim') {
+    const x = drag.x, dt = (e.clientX - drag.cx) / pps;
+    if (drag.side === 'l') { const t = Math.min(Math.max(drag.t + dt, 0), drag.t + drag.d - MIN_LEN); x.d = drag.d - (t - drag.t); x.t = t; }
+    else x.d = Math.max(drag.d + dt, MIN_LEN);
+    const end = snapT(x.t + x.d, 0, x.k);  // 끝을 경계에 착
+    if (drag.side === 'r') x.d = Math.max(end - x.t, MIN_LEN);
+    render(); seek(drag.side === 'l' ? x.t : x.t + x.d - FRAME);
+    return;
+  }
+  if (drag.type === 'tmove') {
+    const dx = e.clientX - drag.cx, dy = e.clientY - drag.cy;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true; drag.dx = dx;
+    tl.classList.add('dragging');
+    drag.el.classList.add('drag'); drag.el.style.transform = `translate(${dx}px, ${dy}px)`;
+    const row = rowAt(e.clientY);
+    drag.row = row && row.tx !== undefined ? row.tx : row === 'new' ? 'new' : undefined;
+    hotRow(row === 'new' ? 'new' : null);
+    return;
+  }
   if (drag.type === 'scrub') return seek(xAt(e) / pps);
   if (drag.type === 'box') {
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
@@ -948,6 +1142,7 @@ tl.addEventListener('pointermove', e => {
   tl.classList.add('dragging');
   for (const el of drag.els) { el.classList.add('drag'); el.style.transform = `translate(${dx}px, ${dy}px)`; }
   drag.row = drag.group ? 'main' : rowAt(e.clientY);
+  if (drag.row && typeof drag.row === 'object') drag.row = null;  // 텍스트 줄에는 영상을 못 놓음
   drag.dx = dx;
   hotRow(drag.row);
   if (drag.row === 'main') { drag.to = insertIndex(xAt(e), sels); showIns(drag.to, sels); }
@@ -979,6 +1174,19 @@ tl.addEventListener('pointerup', () => {
   if (!drag) return;
   const d = drag; drag = null;
   $('ins').hidden = true;
+  if (d.type === 'ttrim') {
+    const after = { t: d.x.t, d: d.x.d };
+    if (after.t !== d.t || after.d !== d.d) { d.x.t = d.t; d.x.d = d.d; commit(() => { d.x.t = after.t; d.x.d = after.d; }); }
+    return;
+  }
+  if (d.type === 'tmove') {
+    d.el.classList.remove('drag'); d.el.style.transform = ''; tl.classList.remove('dragging'); hotRow(null);
+    if (!d.moved) return render();
+    const f = findText(d.k), x = f.x;
+    const t = snapT(d.t + d.dx / pps, x.d, x.k), ln = d.row === undefined ? f.ln : d.row;
+    commit(() => { texts[f.ln].splice(f.i, 1); placeText(x, ln, t); pruneTexts(); });
+    return;
+  }
   if (d.type === 'trim') {
     if (d.c.i !== d.i || d.c.o !== d.o) {
       const after = { i: d.c.i, o: d.c.o };
@@ -1215,6 +1423,7 @@ document.addEventListener('keydown', e => {
   else if (mod && e.code === 'KeyA') { e.preventDefault(); area === 'bin' ? selectAllMedia() : selectAll(); }
   else if (mod) return;
   else if (e.code === 'KeyS') split();
+  else if (e.code === 'KeyT') addText();
   else if (e.code === 'KeyQ') deleteLeft();
   else if (e.code === 'KeyW') deleteRight();
   else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); area === 'bin' && msel.size ? detachMedia(selMedia()) : deleteSel(); }
@@ -1415,7 +1624,8 @@ document.addEventListener('dragleave', e => { if (e.dataTransfer.types.includes(
 document.addEventListener('dragover', e => {
   e.preventDefault();
   if (e.dataTransfer.types.includes('text/x-media') && tl.contains(e.target)) {
-    const row = rowAt(e.clientY);
+    let row = rowAt(e.clientY);
+    if (row && typeof row === 'object') row = 'new';
     tl.classList.add('dragging'); hotRow(row);
     if (row === 'main' || row === null) showIns(insertIndex(xAt(e)), null); else $('ins').hidden = true;
   }
@@ -1426,7 +1636,9 @@ document.addEventListener('drop', e => {
   const mid = e.dataTransfer.getData('text/x-media');
   if (mid) {
     if (tl.contains(e.target)) {
-      const ids = msel.has(mid) && msel.size > 1 ? selMedia() : [mid], row = rowAt(e.clientY);
+      const ids = msel.has(mid) && msel.size > 1 ? selMedia() : [mid];
+      let row = rowAt(e.clientY);
+      if (row && typeof row === 'object') row = 'new';
       tl.classList.remove('dragging'); hotRow(null);
       if (row === 'new' || typeof row === 'number') addOverlay(ids, row, Math.max(0, xAt(e) / pps));
       else if (ids.length > 1) addMany(ids, insertIndex(xAt(e))); else addMedia(mid, insertIndex(xAt(e)));
@@ -1745,6 +1957,7 @@ $('pDel').onclick = async () => {
   setPmedia(p.media);
   clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(media[c.m].image && c.o - c.i < 0.1 ? c.i + PHOTO_LEN : c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
   tracks = (p.tracks || []).map(t => t.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1, c: c.c || null, t: c.t || 0 }))).filter(t => t.length);
+  texts = (p.texts || []).map(r => r.map(x => ({ k: uid(), ...x }))).filter(r => r.length);
   ratio = p.ratio || 'auto';
   subs = { ...subs, ...(p.subs || {}) };
   setVoice({ voice: p.voice ? { ...p.voice, url: '/voices/' + p.voice.file } : null, mute: !!p.mute });
