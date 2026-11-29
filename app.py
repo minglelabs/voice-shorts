@@ -316,8 +316,26 @@ def _probe(path):
     return _probes[key]
 
 
+BLACK = "b_black"  # 검정 화면 (어느 프로젝트에서나 쓰는 가상 영상)
+
+
+def _black_png(W=1080, H=1920):
+    out = CACHE / f"black_{W}x{H}.png"
+    if not out.exists():
+        from PIL import Image
+        Image.new("RGB", (W, H), "#000").save(out)
+    return out
+
+
+@app.get("/api/black.png")
+def black_png():
+    return FileResponse(_black_png(), headers={"Cache-Control": "max-age=31536000"})
+
+
 def _media(mid):
-    """id → (파일 경로, 버전, 이름, 종류). job 영상은 j_<id>, 올린 영상은 u_<id>."""
+    """id → (파일 경로, 버전, 이름, 종류). job 영상은 j_<id>, 올린 영상은 u_<id>, 검정 화면은 b_black."""
+    if mid == BLACK:
+        return _black_png(), 1, "검정 화면", "black"
     kind, _, key = mid.partition("_")
     if kind == "j" and key in jobs and jobs[key]["version"]:
         j = jobs[key]
@@ -342,13 +360,14 @@ def _media(mid):
 def _media_item(mid):
     path, ver, name, kind = _media(mid)
     info = dict(_probe(path))
-    if kind in ("photo", "pending"):  # 사진: 원하는 만큼 늘릴 수 있는 정지 화면
+    if kind in ("photo", "pending", "black"):  # 사진·검정 화면: 원하는 만큼 늘릴 수 있는 정지 화면
         info.update(duration=PHOTO_MAX, audio=False, image=True)
     else:
         info["image"] = False
-    n = 1 if kind in ("photo", "pending") else max(1, min(120, int(info["duration"] + 0.999)))
+    n = 1 if kind in ("photo", "pending", "black") else max(1, min(120, int(info["duration"] + 0.999)))
     tile_w = max(2, round(STRIP_H * info["width"] / max(info["height"], 1) / 2) * 2)
-    url = (f"/jobs/{mid[2:]}/short.mp4" if kind == "shorts" else f"/media/{mid[2:]}/{path.name}") + f"?v={ver}"
+    url = "/api/black.png" if kind == "black" else \
+        (f"/jobs/{mid[2:]}/short.mp4" if kind == "shorts" else f"/media/{mid[2:]}/{path.name}") + f"?v={ver}"
     return {"id": mid, "name": name, "kind": kind, "url": url, **info, "frames": n, "tile_w": tile_w,
             "strip": f"/api/media/{mid}/strip.jpg?v={ver}", "wave": f"/api/media/{mid}/wave.png?v={ver}" if info["audio"] else None,
             "created": ver}
@@ -359,6 +378,7 @@ def list_media():
     """쇼츠 만들기 탭 영상 + 올린 영상 전체."""
     ids = [f"j_{j['id']}" for j in jobs.values() if j["version"] and (j["dir"] / "short.mp4").exists()]
     ids += [f"u_{d.name}" for d in MEDIA.iterdir() if (d / "meta.json").exists()]
+    ids.append(BLACK)
     out = []
     for mid in ids:
         try:
@@ -628,7 +648,7 @@ def put_project(pid: str, req: Project):
         p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], texts=[t for t in d["texts"] if t],
                  ratio=d["ratio"], size=d["size"])
         used = [c["m"] for c in d["clips"]] + [c["m"] for t in d["tracks"] for c in t]
-        p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"]]
+        p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"] and m != BLACK]
         _psave(p)
     return {"ok": True, "media": p["media"]}
 
@@ -1413,6 +1433,8 @@ def _clip_list(p, src=None):
     for c in (p.clips if src is None else src):
         path, _, _, _ = _media(c.m)
         info = _media_item(c.m)
+        if c.m == BLACK:  # 검정 화면은 내보낼 화면 크기 그대로 (위 트랙에서도 화면 전체를 덮음)
+            path = _black_png(*_canvas(p))
         a, b = max(c.i, 0), min(c.o, info["duration"])
         if b - a > 0.03:
             cr = c.c
