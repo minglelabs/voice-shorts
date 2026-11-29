@@ -188,7 +188,9 @@
   #ph { position:absolute; top:12px; height:calc(206px + var(--ov)); width:2px; margin-left:-1px; background:#fff; z-index:8; pointer-events:none; }
   #ph::before { content:""; position:absolute; top:0; left:-6px; width:14px; height:14px; background:#fff;
                 clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); }
-  #phHit { position:absolute; top:12px; height:26px; width:16px; margin-left:-8px; z-index:9; cursor:ew-resize; }
+  /* 재생 위치 줄: 위 머리뿐 아니라 줄 전체를 잡고 끌 수 있게 (줄 좌우 6px) */
+  #phHit { position:absolute; top:12px; height:calc(206px + var(--ov)); width:12px; margin-left:-6px; z-index:9; cursor:ew-resize; }
+  #tl:has(#phHit:hover) #ph, #tl.scrub #ph { width:3px; margin-left:-1.5px; box-shadow:0 0 0 3px #ffffff30; }
   .empty-tl { position:absolute; left:24px; top:calc(96px + var(--ov)); color:#555; font-size:13px; pointer-events:none; }
   #toast { position:fixed; left:50%; bottom:210px; transform:translateX(-50%); background:#26262b; color:#fff; padding:8px 14px;
            border-radius:8px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
@@ -1188,8 +1190,8 @@ tl.addEventListener('pointerdown', e => {
     drag = { type: 'move', k, group, x: e.clientX, y: e.clientY, moved: false, from: f.tr, t0: f.tr < 0 ? startOf(f.idx) : f.c.t,
              els: group ? [...track.children].filter(el => sels.has(el.dataset.k)) : [clipEl] };
     render(); drawSpeed();
-  } else if (e.target.id === 'ruler' || e.target.id === 'phHit') {  // 눈금자: 재생 위치 이동
-    drag = { type: 'scrub' };
+  } else if (e.target.id === 'ruler' || e.target.id === 'phHit') {  // 눈금자 / 재생 위치 줄: 재생 위치 이동
+    drag = { type: 'scrub' }; tl.classList.add('scrub');
     seek(xAt(e) / pps);
   } else {  // 빈 곳: 끌면 범위 선택, 그냥 누르면 선택 해제 + 재생 위치 이동
     drag = { type: 'box', x0: e.clientX, y0: e.clientY, add: e.shiftKey || mod, base: new Set(sels), moved: false, ev: e };
@@ -1291,6 +1293,7 @@ function hotRow(row) {
   document.querySelectorAll('.orow').forEach(r => r.classList.toggle('hot', +r.dataset.t === row));
 }
 tl.addEventListener('pointerup', () => {
+  tl.classList.remove('scrub');
   if (!drag) return;
   const d = drag; drag = null;
   $('ins').hidden = true;
