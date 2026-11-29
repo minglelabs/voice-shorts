@@ -565,12 +565,26 @@ function deleteSel() {  // 선택한 클립(여러 개, 위 트랙 포함) 삭�
   if (ks.size > 1) toast(`클립 ${ks.size}개를 지웠어요`);
 }
 // 복사/잘라내기/붙여넣기: 다른 프로젝트·탭에서도 붙여넣을 수 있게 localStorage 에 보관
-function copySel(cut) {
-  const cs = allClips().filter(c => sels.has(c.k));
-  if (!cs.length) return toast('복사할 클립을 먼저 눌러 선택하세요');
-  localStorage.setItem('vs-clipboard', JSON.stringify(cs.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null }))));
-  if (cut) { deleteSel(); toast(`클립 ${cs.length}개 잘라냄 · ⌘V 로 붙여넣기`); }
-  else toast(`클립 ${cs.length}개 복사 · 재생 위치에 ⌘V 로 붙여넣기`);
+function copySel(cut) {  // 클립과 텍스트를 함께 복사
+  const cs = allClips().filter(c => sels.has(c.k)), txs = allTexts().filter(x => sels.has(x.k));
+  if (!cs.length && !txs.length) return toast('복사할 클립이나 텍스트를 먼저 눌러 선택하세요');
+  localStorage.setItem('vs-clipboard', JSON.stringify({
+    clips: cs.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null })),
+    texts: txs.map(({ k, ...x }) => JSON.parse(JSON.stringify(x))),
+  }));
+  const what = [cs.length && `클립 ${cs.length}개`, txs.length && `텍스트 ${txs.length}개`].filter(Boolean).join(' · ');
+  if (cut) { deleteSel(); toast(`${what} 잘라냄 · ⌘V 로 붙여넣기`); }
+  else toast(`${what} 복사 · 재생 위치에 ⌘V 로 붙여넣기`);
+}
+function pasteTexts(list) {  // 텍스트: 재생 위치부터, 서로 간격은 그대로
+  if (!list.length) return;
+  const t0 = Math.min(...list.map(x => x.t));
+  commit(() => {
+    const nk = [];
+    for (const x of list) { const n = { ...JSON.parse(JSON.stringify(x)), k: uid() }; placeText(n, 0, T + (x.t - t0)); nk.push(n.k); }
+    sels = new Set(nk); sel = nk[nk.length - 1];
+  });
+  toast(`텍스트 ${list.length}개 붙여넣음`);
 }
 function pasteAt(at, list) {
   const cs = list.filter(c => media[c.m] && media[c.m].kind !== 'pending');
@@ -592,7 +606,11 @@ function paste() {  // 재생 위치에: 클립 경계면 그 자리, 클립 중
     const k = clipAt(T);
     at = T >= mainLen() - 1e-3 ? clips.length : Math.abs(T - startOf(k)) < 1e-3 ? k : k + 1;
   }
-  pasteAt(at, JSON.parse(localStorage.getItem('vs-clipboard') || '[]'));
+  const cb = JSON.parse(localStorage.getItem('vs-clipboard') || '[]');
+  const cl = Array.isArray(cb) ? cb : cb.clips || [], tx = Array.isArray(cb) ? [] : cb.texts || [];
+  if (!cl.length && !tx.length) return toast('먼저 ⌘C 로 클립이나 텍스트를 복사하세요');
+  if (tx.length) pasteTexts(tx);
+  if (cl.length) pasteAt(at, cl);
 }
 function duplicateSel() {  // 고른 클립들을 마지막 고른 클립 바로 뒤에 복제
   const txs = allTexts().filter(x => sels.has(x.k));

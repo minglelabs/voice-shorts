@@ -847,6 +847,15 @@ class _OneLine:
 
 
 _llm_lock = threading.Lock()
+# 번역 공통 지침: 한국 숏폼은 아이돌·연예인·밈·인터넷 말투가 많아서 이름과 은어를 뜻대로 옮기게 함
+TR_GUIDE = (
+    "The content is often about Korean pop culture (K-pop idols, actors, variety shows, memes) and uses Korean internet slang. "
+    "Names of Korean celebrities, idols and groups: use the name fans who speak the target language actually use "
+    "(e.g. 카리나 = aespa's Karina, 장원영 = Jang Wonyoung / 张元英, 뉴진스 = NewJeans). Never turn a name into a different word or name "
+    "(카리나 is never 'Carolina'), and never translate a name literally. "
+    "Translate slang by meaning, not word by word (e.g. 난리난 = going viral / blowing up, 미쳤다 = insane (as praise), "
+    "찢었다 = killed it, 실화냐 = is this for real, 꿀팁 = pro tip, ㅋㅋ = lol). "
+    "Sound like a native creator in the target language: short, punchy, natural; never stiff or literal. ")
 
 
 def _llm_up():
@@ -874,8 +883,8 @@ def _llm_ready(st=None):
         raise RuntimeError(f"번역 모델 서버를 켜지 못했어요 ({LLM_START})")
 
 
-def _chat(system, user, json_mode=True):
-    body = {"model": LLM_MODEL, "temperature": 0.2, "max_tokens": 4096,
+def _chat(system, user, json_mode=True, temperature=0.2):
+    body = {"model": LLM_MODEL, "temperature": temperature, "max_tokens": 4096,
             "chat_template_kwargs": {"enable_thinking": False},  # Qwen3: 생각 과정 없이 바로 답
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if json_mode:
@@ -896,8 +905,8 @@ def _translate(lines, src, tgt, on_progress=None, st=None):
     out, B = [], 25
     for i in range(0, len(lines), B):
         batch = lines[i:i + B]
-        system = (f"You are a professional subtitle translator for short-form videos (YouTube Shorts / TikTok), "
-                  f"translating from {LANGS[src]} to {LANGS[tgt]}. "
+        system = (f"You are a native-level subtitle localizer for short-form videos (YouTube Shorts / TikTok), "
+                  f"translating from {LANGS[src]} to {LANGS[tgt]}. " + TR_GUIDE +
                   "The speech was split into subtitle lines; one line is on screen while the speaker says it. "
                   "A sentence may continue across several lines, so read the whole script first and translate each line "
                   "so that it matches what is being said at that moment and the lines read naturally in sequence. "
@@ -1010,11 +1019,11 @@ def translate_text(req: TranslateReq):
         out = {}
         for lang in langs:
             out[lang] = _chat(
-                f"You translate short on-screen captions of a short-form video into {LANGS[lang]}. "
+                f"You are a native-level localizer of on-screen captions for Korean short-form videos, translating into {LANGS[lang]}. "
                 "Detect the source language yourself. If the caption is already in the target language, return it unchanged. "
-                "Translate naturally and concisely like a native speaker would write a video caption. "
+                + TR_GUIDE +
                 "Keep the same line breaks (same number of lines). Reply with the translation only, no quotes or notes.",
-                req.text.strip()[:500], json_mode=False).strip().strip('"')
+                req.text.strip()[:500], json_mode=False, temperature=0.3).strip().strip('"')
         return {"tr": out}
     except Exception as e:
         raise HTTPException(503, f"번역 실패: {str(e)[:200]}")
