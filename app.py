@@ -8,6 +8,7 @@ import urllib.request
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -558,8 +559,10 @@ def detach_media(pid: str, mid: str):
 # ---------- 음성 트랙 · 자막 ----------
 LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
 SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0}
-OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-TRANSLATE_MODEL = os.environ.get("VOICE_SHORTS_TRANSLATE_MODEL", "qwen2.5:7b")
+# 번역: OpenAI 호환 로컬 서버 (기본 = qwen-start 로 띄우는 Qwen3.8-27B llama-server)
+LLM_URL = os.environ.get("VOICE_SHORTS_LLM_URL", "http://127.0.0.1:11435/v1").rstrip("/")
+LLM_MODEL = os.environ.get("VOICE_SHORTS_LLM_MODEL", "qwen3.8-27b-local")
+LLM_START = Path(os.environ.get("VOICE_SHORTS_LLM_START", "~/.local/bin/qwen-start")).expanduser()  # 꺼져 있으면 실행
 CJK_FONTS = {  # (글꼴 이름, 파일) 후보: 중국어 간체 / 일본어
     "zh": [("Hiragino Sans GB", "/System/Library/Fonts/Hiragino Sans GB.ttc"),
            ("Noto Sans CJK SC", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")],
@@ -683,40 +686,71 @@ class _OneLine:
         return [text] if len(text) <= self.n else [text] * 3
 
 
-def _ollama(path, body=None):
-    req = urllib.request.Request(OLLAMA + path, data=json.dumps(body).encode() if body else None,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return json.loads(r.read())
+_llm_lock = threading.Lock()
 
 
-def _translate(lines, src, tgt, on_progress=None):
-    """자막 줄들을 번역 (로컬 Ollama). 줄 수와 순서는 그대로."""
+def _llm_up():
     try:
-        names = [m["name"] for m in _ollama("/api/tags")["models"]]
+        with urllib.request.urlopen(LLM_URL + "/models", timeout=3) as r:
+            return r.status == 200
     except Exception:
-        raise RuntimeError("번역하려면 Ollama 가 켜져 있어야 해요 (https://ollama.com)")
-    if TRANSLATE_MODEL not in names and TRANSLATE_MODEL + ":latest" not in names:
-        raise RuntimeError(f"번역 모델이 없어요. 터미널에서: ollama pull {TRANSLATE_MODEL}")
-    out, B = [], 20
+        return False
+
+
+def _llm_ready(st=None):
+    """번역 모델 서버가 꺼져 있으면 시작 스크립트로 켜고 기다림."""
+    with _llm_lock:
+        if _llm_up():
+            return
+        if not LLM_START.exists():
+            raise RuntimeError(f"번역 모델 서버({LLM_URL})가 꺼져 있어요")
+        if st is not None:
+            st.update(status="translate", lang="model", progress=0)
+        subprocess.run([str(LLM_START)], capture_output=True, timeout=600)
+        for _ in range(300):
+            if _llm_up():
+                return
+            time.sleep(1)
+        raise RuntimeError(f"번역 모델 서버를 켜지 못했어요 ({LLM_START})")
+
+
+def _chat(system, user, json_mode=True):
+    body = {"model": LLM_MODEL, "temperature": 0.2, "max_tokens": 4096,
+            "chat_template_kwargs": {"enable_thinking": False},  # Qwen3: 생각 과정 없이 바로 답
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request(LLM_URL + "/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        text = json.loads(r.read())["choices"][0]["message"]["content"] or ""
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+
+def _translate(lines, src, tgt, on_progress=None, st=None):
+    """자막 줄들을 번역. 전체 대본을 맥락으로 주고, 줄 수와 순서는 그대로."""
+    _llm_ready(st)
+    if st is not None:
+        st.update(status="translate", lang=tgt)
+    script = "\n".join(lines)
+    out, B = [], 25
     for i in range(0, len(lines), B):
         batch = lines[i:i + B]
-        ctx = lines[max(0, i - 5):i]
-        system = (f"You translate subtitles of a short-form video from {LANGS[src]} to {LANGS[tgt]}. "
-                  "Each input line is one subtitle shown on screen while the speaker says it. "
-                  "Translate every line naturally, like a native speaker would say it, short enough for one subtitle line. "
-                  "Keep exactly one output line per input line, in the same order; never merge or split lines. "
+        system = (f"You are a professional subtitle translator for short-form videos (YouTube Shorts / TikTok), "
+                  f"translating from {LANGS[src]} to {LANGS[tgt]}. "
+                  "The speech was split into subtitle lines; one line is on screen while the speaker says it. "
+                  "A sentence may continue across several lines, so read the whole script first and translate each line "
+                  "so that it matches what is being said at that moment and the lines read naturally in sequence. "
+                  "Use natural, casual spoken style that native speakers use in short-form videos, not stiff literal translation. "
+                  "Keep each line short (one subtitle line). Fix obvious speech-recognition typos using context. "
+                  "Output exactly one translated line per input line, in the same order; never merge, split, skip or add lines. "
                   f"Write only in {LANGS[tgt]}. "
-                  'Reply with JSON only: {"t": ["...", "..."]} with exactly ' + str(len(batch)) + " strings.")
-        user = (("Previous lines for context (do not translate): " + json.dumps(ctx, ensure_ascii=False) + "\n") if ctx else "") + \
-            "Lines: " + json.dumps(batch, ensure_ascii=False)
+                  'Reply with JSON only: {"t": ["...", "..."]} containing exactly ' + str(len(batch)) + " strings.")
+        user = f"Whole script for context:\n{script}\n\nTranslate these {len(batch)} lines:\n" + json.dumps(batch, ensure_ascii=False)
         res = None
         for _ in range(2):
-            r = _ollama("/api/chat", {"model": TRANSLATE_MODEL, "stream": False, "format": "json",
-                                      "options": {"temperature": 0.2},
-                                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
             try:
-                t = json.loads(r["message"]["content"])["t"]
+                t = json.loads(_chat(system, user))["t"]
                 if isinstance(t, list) and len(t) == len(batch):
                     res = [str(x).strip() for x in t]
                     break
@@ -725,10 +759,9 @@ def _translate(lines, src, tgt, on_progress=None):
         if res is None:  # 줄 수가 안 맞으면 한 줄씩
             res = []
             for line in batch:
-                r = _ollama("/api/chat", {"model": TRANSLATE_MODEL, "stream": False, "options": {"temperature": 0.2},
-                                          "messages": [{"role": "system", "content": f"Translate the {LANGS[src]} subtitle line into {LANGS[tgt]}. Reply with the translation only, one line."},
-                                                       {"role": "user", "content": line}]})
-                res.append(r["message"]["content"].strip().splitlines()[0] if r["message"]["content"].strip() else "")
+                t = _chat(f"Translate the {LANGS[src]} subtitle line into natural {LANGS[tgt]}. Reply with the translation only, one line.",
+                          f"Context:\n{script}\n\nLine: {line}", json_mode=False)
+                res.append(t.splitlines()[0].strip() if t else "")
         out += res
         if on_progress:
             on_progress(len(out) / len(lines))
@@ -738,8 +771,7 @@ def _translate(lines, src, tgt, on_progress=None):
 def _translate_cues(st, cues, src, langs):
     lines = [c["t"].get(src, "") for c in cues]
     for n, lang in enumerate(langs):
-        st.update(status="translate", lang=lang, progress=0)
-        tr = _translate(lines, src, lang, lambda f: st.update(progress=(n + f) / len(langs)))
+        tr = _translate(lines, src, lang, lambda f: st.update(progress=(n + f) / len(langs)), st)
         for c, t in zip(cues, tr):
             c["t"][lang] = t
 
