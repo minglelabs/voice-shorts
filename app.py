@@ -32,8 +32,8 @@ STATS = DATA / "stats.json"
 MEDIA = DATA / "media"  # 편집기에 올린 영상
 CACHE = DATA / "cache"  # 타임라인용 썸네일 띠/파형 이미지
 EXPORTS = DATA / "exports"  # 편집기에서 내보낸 영상
-PROJECT = DATA / "editor.json"  # 편집기 타임라인
-for _d in (MEDIA, CACHE, EXPORTS):
+PROJECTS = DATA / "projects"  # 편집기 프로젝트 (프로젝트마다 타임라인 하나 + 담아 둔 영상)
+for _d in (MEDIA, CACHE, EXPORTS, PROJECTS):
     _d.mkdir(parents=True, exist_ok=True)
 SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version", "trim")
 SIZE = 92
@@ -306,6 +306,7 @@ def _media_item(mid):
 
 @app.get("/api/media")
 def list_media():
+    """쇼츠 만들기 탭 영상 + 올린 영상 전체."""
     ids = [f"j_{j['id']}" for j in jobs.values() if j["version"] and (j["dir"] / "short.mp4").exists()]
     ids += [f"u_{d.name}" for d in MEDIA.iterdir() if (d / "meta.json").exists()]
     out = []
@@ -315,37 +316,6 @@ def list_media():
         except Exception:
             pass
     return sorted(out, key=lambda m: -m["created"])
-
-
-@app.post("/api/media")
-def upload_media(files: list[UploadFile]):
-    ids, skipped = [], []
-    for f in files:
-        key = uuid.uuid4().hex[:12]
-        d = MEDIA / key
-        d.mkdir()
-        path = d / ("source" + (Path(f.filename or "").suffix.lower() or ".mp4"))
-        with path.open("wb") as fp:
-            shutil.copyfileobj(f.file, fp)
-        try:
-            info = make_short.probe(path)
-            assert info["width"] and info["duration"] > 0
-        except Exception:
-            shutil.rmtree(d, ignore_errors=True)
-            skipped.append(f.filename)
-            continue
-        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time()}
-        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-        ids.append(f"u_{key}")
-    return {"ids": ids, "skipped": skipped}
-
-
-@app.delete("/api/media/{mid}")
-def delete_media(mid: str):
-    if not mid.startswith("u_") or not (MEDIA / mid[2:]).is_dir():
-        raise HTTPException(404, "올린 영상만 지울 수 있어요")
-    shutil.rmtree(MEDIA / mid[2:], ignore_errors=True)
-    return {"ok": True}
 
 
 def _cached(mid, ver, name, make):
@@ -378,11 +348,6 @@ def media_wave(mid: str):
         check=True))
 
 
-@app.get("/api/editor/project")
-def get_project():
-    return json.loads(PROJECT.read_text(encoding="utf-8")) if PROJECT.exists() else {"clips": []}
-
-
 class Crop(BaseModel):  # 원본 화면 대비 0~1
     x: float
     y: float
@@ -404,15 +369,187 @@ class Project(BaseModel):
     size: list[int] | None = None  # 내보낼 [가로, 세로]
 
 
-@app.put("/api/editor/project")
-def put_project(p: Project):
-    tmp = PROJECT.with_suffix(".tmp")
-    tmp.write_text(p.model_dump_json(), encoding="utf-8")
-    tmp.replace(PROJECT)
+class Project(BaseModel):
+    clips: list[Clip]
+    ratio: str = "auto"  # 화면 비율 (auto = 첫 클립 모양)
+    size: list[int] | None = None  # 내보낼 [가로, 세로]
+
+
+class NewProject(BaseModel):
+    name: str | None = None
+    media: list[str] = []
+
+
+class Rename(BaseModel):
+    name: str
+
+
+_plock = threading.Lock()
+
+
+def _pload(pid):
+    f = PROJECTS / f"{pid}.json"
+    if not pid.isalnum() or not f.exists():
+        raise HTTPException(404, "프로젝트를 찾을 수 없음")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def _psave(p):
+    p["updated"] = time.time()
+    f = PROJECTS / f"{p['id']}.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(f)
+    return p
+
+
+def _pall():
+    out = []
+    for f in PROJECTS.glob("*.json"):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+    return sorted(out, key=lambda p: -p["updated"])
+
+
+def _pnew(name=None, media=()):
+    n = len(list(PROJECTS.glob("*.json"))) + 1
+    p = {"id": uuid.uuid4().hex[:10], "name": (name or "").strip()[:60] or f"프로젝트 {n}", "created": time.time(),
+         "clips": [], "ratio": "auto", "size": None, "media": list(dict.fromkeys(media))}
+    return _psave(p)
+
+
+def _gc_uploads():
+    """어느 프로젝트에도 담겨 있지 않은 올린 영상은 지움."""
+    used = {m for p in _pall() for m in p["media"]}
+    for d in MEDIA.iterdir():
+        if (d / "meta.json").exists() and f"u_{d.name}" not in used:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _migrate():
+    """예전 단일 타임라인(editor.json)을 첫 프로젝트로 옮김."""
+    old = DATA / "editor.json"
+    if any(PROJECTS.glob("*.json")):
+        return
+    p = json.loads(old.read_text(encoding="utf-8")) if old.exists() else {"clips": []}
+    uploads = [f"u_{d.name}" for d in MEDIA.iterdir() if (d / "meta.json").exists()]
+    if not p["clips"] and not uploads:
+        return
+    q = _pnew("프로젝트 1", uploads + [c["m"] for c in p["clips"]])
+    q.update(clips=p["clips"], ratio=p.get("ratio", "auto"), size=p.get("size"))
+    _psave(q)
+    if old.exists():
+        old.rename(old.with_suffix(".json.bak"))
+
+
+_migrate()
+
+
+def _summary(p):
+    return {"id": p["id"], "name": p["name"], "updated": p["updated"], "clips": len(p["clips"]), "media": len(p["media"]),
+            "duration": round(sum((c["o"] - c["i"]) / (c.get("s") or 1) for c in p["clips"]), 2)}
+
+
+@app.get("/api/projects")
+def list_projects():
+    return [_summary(p) for p in _pall()]
+
+
+@app.post("/api/projects")
+def create_project(req: NewProject):
+    with _plock:
+        return _pnew(req.name, [m for m in req.media if m.startswith(("j_", "u_"))])
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    return _pload(pid)
+
+
+@app.put("/api/projects/{pid}")
+def put_project(pid: str, req: Project):
+    with _plock:
+        p = _pload(pid)
+        d = req.model_dump()
+        p.update(clips=d["clips"], ratio=d["ratio"], size=d["size"])
+        p["media"] += [m for m in dict.fromkeys(c["m"] for c in d["clips"]) if m not in p["media"]]
+        _psave(p)
+    return {"ok": True, "media": p["media"]}
+
+
+@app.patch("/api/projects/{pid}")
+def rename_project(pid: str, req: Rename):
+    with _plock:
+        p = _pload(pid)
+        p["name"] = req.name.strip()[:60] or p["name"]
+        return _summary(_psave(p))
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    with _plock:
+        _pload(pid)
+        (PROJECTS / f"{pid}.json").unlink()
+        _gc_uploads()
     return {"ok": True}
 
 
-export = {"status": "idle", "progress": 0.0, "url": None, "error": None}
+@app.post("/api/projects/{pid}/media")
+def upload_media(pid: str, files: list[UploadFile]):
+    """영상을 올려 프로젝트에 담음 (타임라인에는 안 넣음)."""
+    _pload(pid)
+    ids, skipped = [], []
+    for f in files:
+        key = uuid.uuid4().hex[:12]
+        d = MEDIA / key
+        d.mkdir()
+        path = d / ("source" + (Path(f.filename or "").suffix.lower() or ".mp4"))
+        with path.open("wb") as fp:
+            shutil.copyfileobj(f.file, fp)
+        try:
+            info = make_short.probe(path)
+            assert info["width"] and info["duration"] > 0
+        except Exception:
+            shutil.rmtree(d, ignore_errors=True)
+            skipped.append(f.filename)
+            continue
+        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time()}
+        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        ids.append(f"u_{key}")
+    with _plock:
+        p = _pload(pid)
+        p["media"] += [m for m in ids if m not in p["media"]]
+        _psave(p)
+    return {"ids": ids, "skipped": skipped, "media": p["media"]}
+
+
+@app.put("/api/projects/{pid}/media/{mid}")
+def attach_media(pid: str, mid: str):
+    _media(mid)
+    with _plock:
+        p = _pload(pid)
+        if mid not in p["media"]:
+            p["media"].append(mid)
+            _psave(p)
+    return {"media": p["media"]}
+
+
+@app.delete("/api/projects/{pid}/media/{mid}")
+def detach_media(pid: str, mid: str):
+    """프로젝트에서 영상을 뺌 (그 영상을 쓰던 클립도 빠짐). 올린 영상은 다른 프로젝트에서 안 쓰면 파일도 지움."""
+    with _plock:
+        p = _pload(pid)
+        p["media"] = [m for m in p["media"] if m != mid]
+        p["clips"] = [c for c in p["clips"] if c["m"] != mid]
+        _psave(p)
+        _gc_uploads()
+    return {"media": p["media"]}
+
+
+exports = {}  # 프로젝트 id -> 내보내기 상태
+IDLE = {"status": "idle", "progress": 0.0, "url": None, "error": None}
 
 
 def _atempo(sp):
@@ -427,7 +564,7 @@ def _atempo(sp):
     return parts + [sp]
 
 
-def _export(clips, out, W, H):
+def _export(st, clips, out, W, H):
     """클립들을 이어 붙여 W×H 30fps mp4 로 내보냄 (크롭 후 화면 비율이 다르면 검정 여백)."""
     FPS = make_short.FPS
     args, chains, n = [], [], 0
@@ -452,15 +589,17 @@ def _export(clips, out, W, H):
         f"concat=n={len(clips)}:v=1:a=1[v][a]"
     try:
         make_short.run_ffmpeg([*args, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *make_short.ENCODE, str(out)],
-                              total, lambda p: export.update(progress=p))
-        export.update(status="done", progress=1.0, url=f"/exports/{out.name}")
+                              total, lambda p: st.update(progress=p))
+        st.update(status="done", progress=1.0, url=f"/exports/{out.name}")
     except Exception as e:
-        export.update(status="error", error=str(e)[:300])
+        st.update(status="error", error=str(e)[:300])
 
 
-@app.post("/api/editor/export")
-def start_export(p: Project):
-    if export["status"] == "running":
+@app.post("/api/projects/{pid}/export")
+def start_export(pid: str, p: Project):
+    name = _pload(pid)["name"]
+    st = exports.setdefault(pid, dict(IDLE))
+    if st["status"] == "running":
         raise HTTPException(409, "이미 내보내는 중이에요")
     clips = []
     for c in p.clips:
@@ -475,17 +614,18 @@ def start_export(p: Project):
             clips.append((path, info, a, b, min(max(c.s, 0.1), 10), cr))
     if not clips:
         raise HTTPException(400, "타임라인이 비어 있어요")
-    out = EXPORTS / time.strftime("edit_%Y%m%d_%H%M%S.mp4")
-    export.update(status="running", progress=0.0, url=None, error=None)
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "edit"
+    out = EXPORTS / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    st.update(status="running", progress=0.0, url=None, error=None)
     W, H = p.size if p.size and len(p.size) == 2 else (make_short.W, make_short.H)
     W, H = (min(max(int(v) // 2 * 2, 16), 3840) for v in (W, H))
-    threading.Thread(target=_export, args=(clips, out, W, H), daemon=True).start()
+    threading.Thread(target=_export, args=(st, clips, out, W, H), daemon=True).start()
     return {"ok": True}
 
 
-@app.get("/api/editor/export")
-def export_status():
-    return export
+@app.get("/api/projects/{pid}/export")
+def export_status(pid: str):
+    return exports.get(pid, IDLE)
 
 
 app.mount("/jobs", StaticFiles(directory=JOBS), name="jobs")

@@ -17,6 +17,18 @@
   .tabs a { padding:6px 12px; border-radius:8px; color:var(--muted); text-decoration:none; font-size:14px; }
   .tabs a.on { background:#222226; color:#fff; }
   .tabs a:hover { color:#fff; }
+  .proj { display:flex; align-items:center; gap:6px; margin-left:auto; }
+  .proj select, .proj input { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 9px; font:inherit; font-size:13px; }
+  .proj input { width:220px; }
+  .proj input:focus, .proj select:focus { outline:none; border-color:#55555c; }
+  .proj button { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 11px; font:inherit; font-size:13px; cursor:pointer; }
+  .proj button:hover { border-color:#55555c; }
+  .proj #pDel:hover { color:#ff6b6b; }
+  .bh { display:flex; justify-content:space-between; align-items:center; padding:2px 14px 8px; font-size:12px; color:var(--muted); flex:none; }
+  .bh button { background:none; border:0; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; padding:0; }
+  .bh button:hover { color:#fff; }
+  #jobs { max-height:40%; flex:none; border-top:1px solid var(--line); padding-top:10px; }
+  #media { flex:1; min-height:80px; }
 
   .top { flex:1; min-height:0; display:grid; grid-template-columns:280px 1fr 260px; }
   /* 미디어 */
@@ -25,7 +37,7 @@
           color:var(--muted); font-size:13px; flex:none; }
   #drop b { display:block; color:var(--text); font-size:14px; }
   body.over #drop { border-color:#fff; background:#1d1d20; }
-  #media { overflow:auto; padding:0 12px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; align-content:start; grid-auto-rows:max-content; }
+  #media, #jobs { overflow:auto; padding:0 12px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; align-content:start; grid-auto-rows:max-content; }
   .mi { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:grab; }
   .mi:hover { border-color:#55555c; }
   .mi .pv { aspect-ratio:9/12; background:#000 no-repeat center/cover; }
@@ -141,13 +153,22 @@
 <header>
   <b>voice-shorts</b>
   <nav class="tabs"><a href="/">쇼츠 만들기</a><a href="/editor" class="on">편집기</a></nav>
+  <div class="proj">
+    <select id="pSel" title="프로젝트 바꾸기"></select>
+    <input id="pName" title="프로젝트 이름 (고치면 바로 저장)" maxlength="60" spellcheck="false">
+    <button id="pNew">+ 새 프로젝트</button>
+    <button id="pDel" title="이 프로젝트 삭제">삭제</button>
+  </div>
 </header>
 
 <div class="top">
   <section class="bin">
-    <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>올리면 타임라인 끝에 바로 붙어요</div>
+    <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>여러 개 한 번에 OK · 이 프로젝트에 담겨요</div>
     <input id="file" type="file" accept="video/*" multiple hidden>
+    <div class="bh"><span id="mCount">이 프로젝트 영상</span><button id="addAll" title="담아 둔 영상을 전부 타임라인 끝에 추가">전부 넣기</button></div>
     <div id="media"></div>
+    <div class="bh" style="border-top:1px solid var(--line);padding-top:10px"><span>쇼츠 만들기 탭 영상</span><button id="jobsTg">펼치기</button></div>
+    <div id="jobs" hidden></div>
   </section>
 
   <section class="stage" id="stage">
@@ -281,10 +302,10 @@ let saveTimer;
 function changed() {
   stop(); render(); seek(T);
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => fetch('/api/editor/project', {
+  saveTimer = setTimeout(() => fetch(`/api/projects/${PID}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(projectJSON()),
-  }), 300);
+  }).then(r => r.json()).then(r => { if (r.media) setPmedia(r.media); drawProjects(PID); }).catch(() => {}), 300);
 }
 
 // ---------- 편집 기능 ----------
@@ -323,6 +344,7 @@ function deleteSel() {
 function addMedia(mid, at = clips.length) {
   const m = media[mid];
   if (!m) return;
+  if (!pmedia.includes(mid)) setPmedia([...pmedia, mid]);  // 저장할 때 서버에도 담김
   commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.duration }; clips.splice(at, 0, c); sel = c.k; T = startOf(at); });
   if (clips.length === 1) fit();
 }
@@ -785,40 +807,67 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------- 미디어 ----------
-let mediaSig = '';
+let mediaSig = '', pmedia = [], binSig = '';
+function setPmedia(list) { pmedia = list; drawBin(); }
 async function loadMedia() {
   const list = await fetch('/api/media').then(r => r.json());
   const sig = JSON.stringify(list.map(m => [m.id, m.url, m.duration]));
   media = Object.fromEntries(list.map(m => [m.id, m]));
   if (sig === mediaSig) return;
-  mediaSig = sig;
-  $('media').innerHTML = list.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:8px 2px">아직 영상이 없어요. 쇼츠 만들기 탭에서 만든 영상은 여기 자동으로 나타나요.</div>';
-  for (const m of list) {
-    const d = document.createElement('div');
-    d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
-    const mid = Math.floor(m.frames / 3);
-    d.innerHTML = `<div class="pv"></div><div class="nm"></div>
-      <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : '올린 영상'}</span><span>${tc(m.duration)}</span></div>
-      <button class="add" title="타임라인 끝에 추가">+</button>${m.kind === 'upload' ? '<button class="del" title="삭제">×</button>' : ''}`;
-    d.querySelector('.nm').textContent = m.name; d.title = m.name;
-    const pvEl = d.querySelector('.pv');
-    pvEl.style.backgroundImage = `url(${m.strip})`;
-    pvEl.style.backgroundSize = `${m.frames * 100}% 100%`;
-    pvEl.style.backgroundPosition = `${m.frames > 1 ? mid / (m.frames - 1) * 100 : 0}% 0`;
-    d.querySelector('.add').onclick = () => addMedia(m.id);
-    const del = d.querySelector('.del');
-    if (del) del.onclick = async () => {
-      if (!confirm(`'${m.name}' 영상을 지울까요? 타임라인에서 쓰던 부분도 빠집니다.`)) return;
-      await fetch(`/api/media/${m.id}`, { method: 'DELETE' });
-      await loadMedia();
-    };
-    d.ondragstart = e => { e.dataTransfer.setData('text/x-media', m.id); e.dataTransfer.effectAllowed = 'copy'; };
-    $('media').append(d);
-  }
+  mediaSig = sig; binSig = '';
+  drawBin();
   // 없어진 영상을 쓰던 클립은 빼기
   if (loaded && clips.some(c => !media[c.m])) commit(() => { clips = clips.filter(c => media[c.m]); });
   else render();
 }
+function card(m, inProject) {
+  const d = document.createElement('div');
+  d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
+  const mid = Math.floor(m.frames / 3);
+  d.innerHTML = `<div class="pv"></div><div class="nm"></div>
+    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : '올린 영상'}</span><span>${tc(m.duration)}</span></div>
+    <button class="add" title="타임라인 끝에 추가">+</button>${inProject ? '<button class="del" title="이 프로젝트에서 빼기">×</button>' : ''}`;
+  d.querySelector('.nm').textContent = m.name; d.title = m.name;
+  const pvEl = d.querySelector('.pv');
+  pvEl.style.backgroundImage = `url(${m.strip})`;
+  pvEl.style.backgroundSize = `${m.frames * 100}% 100%`;
+  pvEl.style.backgroundPosition = `${m.frames > 1 ? mid / (m.frames - 1) * 100 : 0}% 0`;
+  d.querySelector('.add').onclick = () => addMedia(m.id);
+  const del = d.querySelector('.del');
+  if (del) del.onclick = async () => {
+    const n = clips.filter(c => c.m === m.id).length;
+    if (!confirm(`'${m.name}'을(를) 이 프로젝트에서 뺄까요?` + (n ? `\n타임라인에서 쓰던 클립 ${n}개도 빠집니다.` : '')
+      + (m.kind === 'upload' ? '\n(다른 프로젝트에서 안 쓰는 올린 영상은 파일도 지워져요)' : ''))) return;
+    clearTimeout(saveTimer);
+    if (n) commit(() => { clips = clips.filter(c => c.m !== m.id); if (!clips.some(c => c.k === sel)) sel = null; });
+    const r = await fetch(`/api/projects/${PID}/media/${m.id}`, { method: 'DELETE' }).then(r => r.json());
+    undoStack = undoStack.filter(sn => !sn.includes(`"${m.id}"`)); redoStack = [];
+    setPmedia(r.media);
+    mediaSig = ''; await loadMedia();
+  };
+  d.ondragstart = e => { e.dataTransfer.setData('text/x-media', m.id); e.dataTransfer.effectAllowed = 'copy'; };
+  return d;
+}
+function drawBin() {
+  const mine = pmedia.map(id => media[id]).filter(Boolean);
+  const others = Object.values(media).filter(m => m.kind === 'shorts' && !pmedia.includes(m.id)).sort((a, b) => b.created - a.created);
+  const sig = JSON.stringify([mine.map(m => m.id), others.map(m => m.id)]);
+  if (sig === binSig) return;
+  binSig = sig;
+  $('mCount').textContent = `이 프로젝트 영상 ${mine.length}개`;
+  $('addAll').hidden = !mine.length;
+  $('media').innerHTML = mine.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">아직 담은 영상이 없어요. 위에 끌어다 놓거나, 아래 쇼츠 만들기 탭 영상의 + 를 누르세요.</div>';
+  mine.forEach(m => $('media').append(card(m, true)));
+  $('jobs').innerHTML = others.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">더 가져올 쇼츠 영상이 없어요.</div>';
+  others.forEach(m => $('jobs').append(card(m, false)));
+}
+$('jobsTg').onclick = () => { $('jobs').hidden = !$('jobs').hidden; $('jobsTg').textContent = $('jobs').hidden ? '펼치기' : '접기'; };
+$('addAll').onclick = () => {
+  const ids = pmedia.filter(id => media[id]);
+  if (!ids.length) return;
+  commit(() => { for (const id of ids) clips.push({ k: uid(), m: id, i: 0, o: media[id].duration }); });
+  fit(); toast(`${ids.length}개를 타임라인 끝에 넣었어요`);
+};
 
 async function upload(files) {
   files = [...files];
@@ -827,10 +876,11 @@ async function upload(files) {
   const fd = new FormData();
   files.forEach(f => fd.append('files', f));
   try {
-    const r = await fetch('/api/media', { method: 'POST', body: fd }).then(r => r.json());
+    const r = await fetch(`/api/projects/${PID}/media`, { method: 'POST', body: fd }).then(r => r.json());
     await loadMedia();
-    r.ids.forEach(id => addMedia(id));
-    toast(r.skipped.length ? `영상이 아니라 건너뜀: ${r.skipped.join(', ')}` : `${r.ids.length}개 추가했어요`);
+    setPmedia(r.media);
+    if (!clips.length) r.ids.forEach(id => addMedia(id));  // 빈 타임라인이면 바로 붙임
+    toast(r.skipped.length ? `영상이 아니라 건너뜀: ${r.skipped.join(', ')}` : `${r.ids.length}개 담았어요` + (clips.length ? ' · + 로 타임라인에 넣기' : ''));
   } catch { toast('업로드 실패: 서버가 켜져 있는지 확인해 주세요'); }
 }
 $('drop').onclick = () => $('file').click();
@@ -854,7 +904,7 @@ tl.addEventListener('dragleave', () => { $('ins').hidden = true; });
 // ---------- 내보내기 ----------
 $('exportBtn').onclick = async () => {
   stop();
-  const r = await fetch('/api/editor/export', {
+  const r = await fetch(`/api/projects/${PID}/export`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(projectJSON()),
   });
@@ -864,7 +914,7 @@ $('exportBtn').onclick = async () => {
 };
 let wantDl = false;
 async function pollExport() {
-  const s = await fetch('/api/editor/export').then(r => r.json());
+  const s = await fetch(`/api/projects/${PID}/export`).then(r => r.json());
   const busy = s.status === 'running';
   $('exportBtn').dataset.busy = busy ? '1' : '';
   $('exportBtn').disabled = busy || !clips.length;
@@ -886,17 +936,61 @@ function toast(msg, ms = 1800) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
 }
 
+// ---------- 프로젝트 ----------
+let PID = null;
+const go = pid => { location.href = '/editor?p=' + pid; };
+async function newProject(body = {}) {
+  return fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+}
+async function drawProjects(cur) {
+  const list = await fetch('/api/projects').then(r => r.json());
+  $('pSel').innerHTML = '';
+  for (const p of list) {
+    const o = document.createElement('option');
+    o.value = p.id; o.textContent = `${p.name}  ·  ${p.clips ? tc(p.duration) : '빈 타임라인'}`;
+    $('pSel').append(o);
+  }
+  $('pSel').value = cur;
+  return list;
+}
+$('pSel').onchange = () => go($('pSel').value);
+$('pNew').onclick = async () => go((await newProject()).id);
+$('pName').onchange = async () => {
+  await fetch(`/api/projects/${PID}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('pName').value }) });
+  drawProjects(PID); toast('이름을 바꿨어요');
+};
+$('pName').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); };
+$('pDel').onclick = async () => {
+  if (!confirm(`'${$('pName').value}' 프로젝트를 지울까요? 되돌릴 수 없어요.\n(이 프로젝트에만 올린 영상도 지워져요. 내보낸 mp4는 남아요)`)) return;
+  await fetch(`/api/projects/${PID}`, { method: 'DELETE' });
+  const list = await fetch('/api/projects').then(r => r.json());
+  go(list.length ? list[0].id : (await newProject()).id);
+};
+
 // ---------- 시작 ----------
 (async () => {
+  const q = new URLSearchParams(location.search);
   await loadMedia();
-  const p = await fetch('/api/editor/project').then(r => r.json());
+  PID = q.get('p');
+  const add = q.get('add');  // 쇼츠 만들기 탭에서 "편집기에서 열기" → 그 영상으로 새 프로젝트
+  if (add && media[add]) PID = (await newProject({ name: media[add].name, media: [add] })).id;
+  let p = PID && await fetch(`/api/projects/${PID}`).then(r => r.ok ? r.json() : null);
+  if (!p) {
+    const list = await fetch('/api/projects').then(r => r.json());
+    p = list.length ? await fetch(`/api/projects/${list[0].id}`).then(r => r.json()) : await newProject();
+  }
+  PID = p.id;
+  history.replaceState(null, '', '/editor?p=' + PID);
+  $('pName').value = p.name;
+  document.title = `${p.name} · 편집기`;
+  drawProjects(PID);
+  setPmedia(p.media);
   clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
   ratio = p.ratio || 'auto';
   loaded = true;
   pps = fitPps();
   render(); seek(0);
-  const add = new URLSearchParams(location.search).get('add');  // 쇼츠 만들기 탭에서 "편집기에서 열기"
-  if (add) { history.replaceState(null, '', '/editor'); if (media[add]) { addMedia(add); fit(); toast('타임라인 끝에 추가했어요'); } }
+  if (add && media[add] && !clips.length) { addMedia(add); fit(); toast('새 프로젝트를 만들었어요'); }
   pollExport();
   setInterval(() => loadMedia().catch(() => {}), 4000);  // 서버를 잠깐 껐다 켜도 조용히 다시 시도
 })();
