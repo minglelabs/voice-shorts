@@ -154,7 +154,10 @@
   .tx .h.l { left:0; } .tx .h.r { right:0; }
   .tx.sel .h { background:#fff; }
   #texts { position:absolute; inset:0; z-index:15; pointer-events:none; overflow:hidden; }
-  .tbox { position:absolute; transform:translate(-50%, -50%); white-space:pre; text-align:center; font-weight:700; line-height:1.2;
+  /* 화면 폭 90% 를 넘는 줄은 고르게 줄바꿈 (내보내기와 같은 규칙: 한·영은 띄어쓰기에서, 중·일은 글자 사이에서) */
+  .tbox div { text-wrap:balance; }
+  .tbox div:not([lang=zh]):not([lang=ja]) { word-break:keep-all; }
+  .tbox { position:absolute; transform:translate(-50%, -50%); white-space:pre-wrap; width:max-content; max-width:90%; text-align:center; font-weight:700; line-height:1.2;
           font-family:"Pretendard", "Apple SD Gothic Neo", sans-serif; paint-order:stroke fill; pointer-events:auto; cursor:move;
           border-radius:4px; }
   .tbox.sel { outline:1px dashed #fff; outline-offset:4px; }
@@ -953,6 +956,8 @@ function drawTexts() {
       webkitTextStroke: x.box ? '0' : `${Math.max(1.5, fs * 0.12)}px ${x.color.toLowerCase() === '#000000' ? '#fff' : '#000'}`,
       background: x.box ? 'rgba(0,0,0,.75)' : 'none', padding: x.box ? fs * 0.25 + 'px ' + fs * 0.35 + 'px' : '0' });
     e.classList.toggle('sel', sels.has(x.k));
+    const half = e.offsetWidth / 2;  // 글자 덩어리가 화면 밖으로 안 나가게 (내보내기와 같게)
+    e.style.left = (half * 2 < sw ? Math.min(Math.max(x.x * sw, half), sw - half) : sw / 2) + 'px';
   }
 }
 let tdrag = null, txSnap = null;

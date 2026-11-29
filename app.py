@@ -857,7 +857,8 @@ TR_GUIDE = (
     "(카리나 is never 'Carolina'), and never translate a name literally. "
     "Translate slang by meaning, not word by word (e.g. 난리난 = going viral / blowing up, 미쳤다 = insane (as praise), "
     "찢었다 = killed it, 실화냐 = is this for real, 꿀팁 = pro tip, ㅋㅋ = lol). "
-    "Sound like a native creator in the target language: short, punchy, natural; never stiff or literal. ")
+    "Sound like a native creator in the target language: short, punchy, natural; never stiff or literal. "
+    "Captions must fit on a phone screen: keep the translation about as short as the original, prefer the shorter natural phrasing. ")
 
 
 def _llm_up():
@@ -1206,6 +1207,35 @@ def _ass_color(hexc):
     return f"&H{h[4:6]}{h[2:4]}{h[0:2]}&".upper()  # ASS 는 BGR 순서
 
 
+def wrap_balanced(line, font, maxw):
+    """화면 폭(maxw px)을 넘는 한 줄을 고르게 여러 줄로. 띄어쓰기에서 끊고, 띄어쓰기 없는 글(중·일)은 글자 사이에서."""
+    if font.getlength(line) <= maxw:
+        return [line]
+    words = line.split(" ")
+    sep = " "
+    if len(words) == 1:
+        words, sep = list(line), ""
+
+    def pack(limit):
+        lines = [words[0]]
+        for w in words[1:]:
+            cand = lines[-1] + sep + w
+            if font.getlength(cand) <= limit:
+                lines[-1] = cand
+            else:
+                lines.append(w)
+        return lines
+    k = len(pack(maxw))
+    lo, hi = max(font.getlength(w) for w in words), maxw  # 줄 수는 그대로, 가장 긴 줄은 최대한 짧게
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        if len(pack(mid)) <= k:
+            hi = mid
+        else:
+            lo = mid
+    return pack(hi)
+
+
 def _write_ass(subs, W, H, out, texts=()):
     """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
     use_subs = subs["on"] and subs["cues"]
@@ -1215,18 +1245,30 @@ def _write_ass(subs, W, H, out, texts=()):
     maxw = W * 0.92
     events = []
     tname = _font_for("ko")[0]
-    def esc(t):
-        return "\\N".join(l.replace("{", "(").replace("}", ")").replace("\\", "/") for l in t.strip().split("\n"))
+    widest = [0]
+
+    def esc(t, path, fs, maxw):  # 줄마다 화면 폭에 맞춰 고르게 줄바꿈
+        font = ImageFont.truetype(str(path), fs)
+        lines = [w for l in t.strip().split("\n") for w in (wrap_balanced(l.strip(), font, maxw) if l.strip() else [""])]
+        widest[0] = max([widest[0]] + [font.getlength(l) for l in lines])
+        return "\\N".join(l.replace("{", "(").replace("}", ")").replace("\\", "/") for l in lines)
+    tpath = _font_for("ko")[1]
     for lane, tx in texts:
-        body = esc(tx.text)
+        fs = max(8, round(min(W, H) * 0.08 * min(max(tx.size, 0.2), 5)))
+        maxw = W * 0.9 - (fs * 0.7 if tx.box else 0)
+        widest[0] = 0
+        body = esc(tx.text, tpath, fs, maxw) if tx.text.strip() else ""
         if not body:
             continue
-        fs = max(8, round(min(W, H) * 0.08 * min(max(tx.size, 0.2), 5)))
         for lang in tx.tl:  # 번역 줄: 작게, 언어에 맞는 글꼴
-            t = esc(tx.tr.get(lang, "")) if lang in LANGS else ""
+            tfs = round(fs * 0.62)
+            name, path = _font_for(lang) if lang in LANGS else (None, None)
+            t = esc(tx.tr.get(lang, ""), path, tfs, maxw) if name and tx.tr.get(lang, "").strip() else ""
             if t:
-                body += f"\\N{{\\fn{_font_for(lang)[0]}\\fs{round(fs * 0.62)}}}" + t.replace("\\N", f"\\N{{\\fs{round(fs * 0.62)}}}")
-        x, y = round(min(max(tx.x, 0), 1) * W), round(min(max(tx.y, 0), 1) * H)
+                body += f"\\N{{\\fn{name}\\fs{tfs}}}" + t.replace("\\N", f"\\N{{\\fs{tfs}}}")
+        half = widest[0] / 2 + (fs * 0.35 if tx.box else fs * 0.06)  # 글자 덩어리가 화면 밖으로 안 나가게
+        x = round(min(max(min(max(tx.x, 0), 1) * W, half), W - half)) if half * 2 < W else W // 2
+        y = round(min(max(tx.y, 0), 1) * H)
         style = "Box" if tx.box else "Txt"
         bord = round(fs * 0.25) if tx.box else max(2, round(fs * 0.06))
         events.append(f"Dialogue: {lane + 1},{make_short.ass_time(tx.t)},{make_short.ass_time(tx.t + tx.d)},{style},,0,0,0,,"
