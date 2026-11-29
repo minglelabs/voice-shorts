@@ -1148,14 +1148,17 @@ def translate_text(req: TranslateReq):
         return {"tr": {}}
     try:
         _ready()
-        out = {}
-        for lang in langs:
-            out[lang] = _chat(
+        def one(lang):
+            return lang, _chat(
                 f"You are a native-level localizer of on-screen captions for Korean short-form videos, translating into {LANGS[lang]}. "
                 "Detect the source language yourself. If the caption is already in the target language, return it unchanged. "
                 + TR_GUIDE +
                 "Keep the same line breaks (same number of lines). Reply with the translation only, no quotes or notes.",
                 req.text.strip()[:500], json_mode=False, temperature=0.3).strip().strip('"')
+        # 언어별로 동시에 (Claude 는 병렬 처리 가능, 로컬은 서버가 차례로 처리)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(len(langs)) as ex:
+            out = dict(ex.map(one, langs))
         return {"tr": out}
     except Exception as e:
         raise HTTPException(503, f"번역 실패: {str(e)[:200]}")

@@ -721,7 +721,7 @@ function renderTexts() {  // 텍스트 트랙 (맨 위 줄들)
       let e = txl.querySelector(`:scope > .tx[data-k="${x.k}"]`);
       if (!e) { e = document.createElement('div'); e.className = 'tx'; e.dataset.k = x.k; e.innerHTML = '<span></span><div class="h l"></div><div class="h r"></div>'; txl.append(e); }
       e.style.left = PAD + x.t * pps + 'px'; e.style.top = top + 'px'; e.style.width = Math.max(x.d * pps, 6) + 'px';
-      e.querySelector('span').textContent = 'T  ' + (x.text.replace(/\n/g, ' ') || '(빈 텍스트)');
+      e.querySelector('span').textContent = (trBusy.has(x.k) ? '⏳ ' : 'T  ') + (x.text.replace(/\n/g, ' ') || '(빈 텍스트)');
       e.classList.toggle('sel', sels.has(x.k));
       keep.add(x.k);
     }
@@ -999,29 +999,45 @@ function drawTxPanel() {
   }
   box.querySelectorAll('input').forEach(inp => { if (document.activeElement !== inp) inp.value = x.tr[inp.dataset.l] || ''; });
   $('txTrBtn').hidden = !x.tl.length;
+  drawTrSt();
   document.querySelectorAll('#txColors .chip').forEach(b => b.classList.toggle('on', b.dataset.c === x.color));
 }
 $('txText').oninput = () => { const x = selText(); if (x) { txLive(() => { x.text = $('txText').value; }); trSoon(x); } };
-let trTimer, trSeq = 0;
-function trSoon(x) { clearTimeout(trTimer); if ((x.tl || []).length) { $('txTrSt').textContent = '…'; trTimer = setTimeout(() => translateText(x), 1200); } }
-async function translateText(x) {  // 원문을 고른 언어들로 번역해 아래 줄에 붙임
-  clearTimeout(trTimer);
-  if (!x.tl.length || !x.text.trim()) return;
-  const seq = ++trSeq, src = x.text;
-  $('txTrSt').textContent = setInfo.translator === 'local' ? '번역 중… (로컬 모델이 꺼져 있으면 1~2분)' : '번역 중…';
+// 텍스트마다 따로 번역: 기다리는 동안 다른 편집·다른 텍스트 번역을 해도 결과는 그 텍스트에 붙음
+const trTimers = new Map(), trBusy = new Map(), trErr = new Map();  // 텍스트 k → 타이머 / 진행 중 번호 / 오류
+let trSeq = 0;
+function trSoon(x) {
+  clearTimeout(trTimers.get(x.k));
+  if (!(x.tl || []).length) return;
+  trTimers.set(x.k, setTimeout(() => translateText(x.k), 1200));
+}
+function drawTrSt() {
+  const x = selText();
+  $('txTrSt').className = 'muted' + (x && trErr.get(x.k) ? ' err' : '');
+  $('txTrSt').textContent = !x ? '' : trBusy.has(x.k) ? (setInfo.translator === 'local' ? '번역 중… (로컬 모델이 꺼져 있으면 1~2분)' : '번역 중… 다른 작업 해도 돼요')
+    : trErr.get(x.k) ? '번역 실패: ' + trErr.get(x.k) : '';
+}
+async function translateText(k) {  // 원문을 고른 언어들로 번역해 아래 줄에 붙임
+  if (typeof k === 'object') k = k.k;
+  clearTimeout(trTimers.get(k));
+  const x0 = (findText(k) || {}).x;
+  if (!x0 || !(x0.tl || []).length || !x0.text.trim()) return;
+  const seq = ++trSeq, src = x0.text, langs = [...x0.tl];
+  trBusy.set(k, seq); trErr.delete(k); renderTexts(); drawTrSt();
   try {
-    const r = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: src, langs: x.tl }) });
+    const r = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: src, langs }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail);
-    if (seq !== trSeq || x.text !== src) return;  // 그 사이에 또 고쳤으면 버림
+    const x = (findText(k) || {}).x;  // 되돌리기 등으로 객체가 바뀌었을 수 있어 k 로 다시 찾음
+    if (trBusy.get(k) !== seq || !x || x.text !== src) return;  // 그 사이 원문이 바뀌었으면 새 번역이 따로 돎
     const snap = snapshot();
-    x.tr = { ...x.tr, ...j.tr };
+    x.tr = { ...(x.tr || {}), ...j.tr };
     if (snap !== snapshot()) { undoStack.push(snap); redoStack = []; }
-    renderTexts(); saveSoon();
-    $('txTrSt').textContent = '';
-  } catch (e) { if (seq === trSeq) $('txTrSt').textContent = '번역 실패: ' + (e.message || ''); }
+    saveSoon();
+  } catch (e) { if (trBusy.get(k) === seq) trErr.set(k, e.message || ''); }
+  finally { if (trBusy.get(k) === seq) trBusy.delete(k); renderTexts(); drawTrSt(); }
 }
-$('txTrBtn').onclick = () => { const x = selText(); if (x) translateText(x); };
+$('txTrBtn').onclick = () => { const x = selText(); if (x) translateText(x.k); };
 document.querySelectorAll('#txLangs .chip').forEach(b => b.onclick = () => {
   const x = selText(); if (!x) return;
   const l = b.dataset.l, on = (x.tl || []).includes(l);
@@ -1029,7 +1045,7 @@ document.querySelectorAll('#txLangs .chip').forEach(b => b.onclick = () => {
   txLive(() => { x.tl = on ? x.tl.filter(v => v !== l) : [...x.tl, l]; });
   txEnd();
   localStorage.setItem('vs-tx-langs', JSON.stringify(x.tl));  // 다음 텍스트도 같은 언어로
-  if (!on && !x.tr[l]) translateText(x);
+  if (!on && !x.tr[l]) translateText(x.k);
 });
 $('txText').onchange = txEnd;
 $('txText').onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') $('txText').blur(); };
