@@ -4,6 +4,7 @@
 실행: python app.py  (http://localhost:8000)
 """
 import io
+import urllib.request
 import json
 import os
 import queue
@@ -22,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import make_short
+from PIL import ImageFont
 
 ROOT = Path(__file__).parent
 # 작업 데이터는 코드 폴더와 분리해 한 곳에 보관 (서버를 다시 켜거나 다른 폴더에서 실행해도 그대로 남음)
@@ -32,8 +34,9 @@ STATS = DATA / "stats.json"
 MEDIA = DATA / "media"  # 편집기에 올린 영상
 CACHE = DATA / "cache"  # 타임라인용 썸네일 띠/파형 이미지
 EXPORTS = DATA / "exports"  # 편집기에서 내보낸 영상
+VOICES = DATA / "voices"  # 편집기 프로젝트에 넣은 음성(내레이션)
 PROJECTS = DATA / "projects"  # 편집기 프로젝트 (프로젝트마다 타임라인 하나 + 담아 둔 영상)
-for _d in (MEDIA, CACHE, EXPORTS, PROJECTS):
+for _d in (MEDIA, CACHE, EXPORTS, PROJECTS, VOICES):
     _d.mkdir(parents=True, exist_ok=True)
 SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version", "trim")
 SIZE = 92
@@ -491,6 +494,9 @@ def rename_project(pid: str, req: Rename):
 def delete_project(pid: str):
     with _plock:
         _pload(pid)
+        v = _pload(pid).get("voice")
+        if v:
+            (VOICES / v["file"]).unlink(missing_ok=True)
         (PROJECTS / f"{pid}.json").unlink()
         _gc_uploads()
     return {"ok": True}
@@ -548,6 +554,326 @@ def detach_media(pid: str, mid: str):
     return {"media": p["media"]}
 
 
+
+# ---------- 음성 트랙 · 자막 ----------
+LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
+SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0}
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+TRANSLATE_MODEL = os.environ.get("VOICE_SHORTS_TRANSLATE_MODEL", "qwen2.5:7b")
+CJK_FONTS = {  # (글꼴 이름, 파일) 후보: 중국어 간체 / 일본어
+    "zh": [("Hiragino Sans GB", "/System/Library/Fonts/Hiragino Sans GB.ttc"),
+           ("Noto Sans CJK SC", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")],
+    "ja": [("Hiragino Sans", "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc"),
+           ("Noto Sans CJK JP", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")],
+}
+subjobs = {}  # 프로젝트 id -> 자막 만들기 상태
+
+
+def _subs(p):
+    return {**SUB_DEFAULT, **(p.get("subs") or {})}
+
+
+def _voice_out(p):
+    v = p.get("voice")
+    return {**v, "url": f"/voices/{v['file']}"} if v else None
+
+
+class SubsReq(BaseModel):
+    src: str = "ko"
+    langs: list[str] = []
+    cues: list[dict] = []
+    on: bool = True
+    y: float = 0.72
+    size: float = 1.0
+
+
+class MakeSubs(BaseModel):
+    src: str = "ko"
+    langs: list[str] = []
+    maxc: int = 16  # 한 줄 최대 글자 수 (화면 비율에 따라)
+    timeline: Project | None = None  # 음성 트랙이 없으면 이 타임라인 소리로 인식
+
+
+class AudioReq(BaseModel):
+    offset: float | None = None
+    vol: float | None = None
+    mute: bool | None = None
+
+
+def _clean_langs(src, langs):
+    return [l for l in dict.fromkeys(langs) if l in LANGS and l != src][:2]
+
+
+@app.post("/api/projects/{pid}/voice")
+def upload_voice(pid: str, file: UploadFile):
+    _pload(pid)
+    name = f"{pid}_{uuid.uuid4().hex[:6]}" + (Path(file.filename or "").suffix.lower() or ".m4a")
+    path = VOICES / name
+    with path.open("wb") as fp:
+        shutil.copyfileobj(file.file, fp)
+    try:
+        dur = make_short.audio_duration(path)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise HTTPException(400, "소리가 있는 파일이 아니에요")
+    with _plock:
+        p = _pload(pid)
+        if p.get("voice"):
+            (VOICES / p["voice"]["file"]).unlink(missing_ok=True)
+        p["voice"] = {"file": name, "name": (file.filename or "음성").rsplit(".", 1)[0], "duration": round(dur, 3),
+                      "offset": 0.0, "vol": 1.0}
+        _psave(p)
+    return {"voice": _voice_out(p), "mute": p.get("mute", False)}
+
+
+@app.patch("/api/projects/{pid}/voice")
+def set_audio(pid: str, req: AudioReq):
+    with _plock:
+        p = _pload(pid)
+        if p.get("voice") and req.offset is not None:
+            p["voice"]["offset"] = round(min(max(req.offset, -3600), 3600), 3)
+        if p.get("voice") and req.vol is not None:
+            p["voice"]["vol"] = min(max(req.vol, 0), 3)
+        if req.mute is not None:
+            p["mute"] = req.mute
+        _psave(p)
+    return {"voice": _voice_out(p), "mute": p.get("mute", False)}
+
+
+@app.delete("/api/projects/{pid}/voice")
+def delete_voice(pid: str):
+    with _plock:
+        p = _pload(pid)
+        if p.get("voice"):
+            (VOICES / p["voice"]["file"]).unlink(missing_ok=True)
+        p["voice"] = None
+        _psave(p)
+    return {"voice": None, "mute": p.get("mute", False)}
+
+
+@app.put("/api/projects/{pid}/subs")
+def put_subs(pid: str, req: SubsReq):
+    if subjobs.get(pid, {}).get("status") in ("stt", "translate"):
+        raise HTTPException(409, "자막을 만드는 중이에요")
+    with _plock:
+        p = _pload(pid)
+        d = req.model_dump()
+        d["langs"] = _clean_langs(d["src"], d["langs"])
+        d["cues"] = [{"s": round(float(c["s"]), 3), "e": round(float(c["e"]), 3),
+                      "t": {k: str(v)[:300] for k, v in (c.get("t") or {}).items() if k in LANGS}}
+                     for c in d["cues"] if float(c["e"]) > float(c["s"])]
+        d["y"], d["size"] = min(max(d["y"], 0.05), 0.95), min(max(d["size"], 0.4), 2.5)
+        p["subs"] = d
+        _psave(p)
+    return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/subs/status")
+def subs_status(pid: str):
+    return subjobs.get(pid, {"status": "idle", "progress": 0, "error": None})
+
+
+class _OneLine:
+    """make_short.group_words 에 넘기는 '한 줄' 레이아웃: maxc 글자를 넘으면 한 화면에 안 들어감."""
+
+    def __init__(self, n):
+        self.n = n
+
+    def lines(self, text):
+        return [text] if len(text) <= self.n else [text] * 3
+
+
+def _ollama(path, body=None):
+    req = urllib.request.Request(OLLAMA + path, data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return json.loads(r.read())
+
+
+def _translate(lines, src, tgt, on_progress=None):
+    """자막 줄들을 번역 (로컬 Ollama). 줄 수와 순서는 그대로."""
+    try:
+        names = [m["name"] for m in _ollama("/api/tags")["models"]]
+    except Exception:
+        raise RuntimeError("번역하려면 Ollama 가 켜져 있어야 해요 (https://ollama.com)")
+    if TRANSLATE_MODEL not in names and TRANSLATE_MODEL + ":latest" not in names:
+        raise RuntimeError(f"번역 모델이 없어요. 터미널에서: ollama pull {TRANSLATE_MODEL}")
+    out, B = [], 20
+    for i in range(0, len(lines), B):
+        batch = lines[i:i + B]
+        ctx = lines[max(0, i - 5):i]
+        system = (f"You translate subtitles of a short-form video from {LANGS[src]} to {LANGS[tgt]}. "
+                  "Each input line is one subtitle shown on screen while the speaker says it. "
+                  "Translate every line naturally, like a native speaker would say it, short enough for one subtitle line. "
+                  "Keep exactly one output line per input line, in the same order; never merge or split lines. "
+                  f"Write only in {LANGS[tgt]}. "
+                  'Reply with JSON only: {"t": ["...", "..."]} with exactly ' + str(len(batch)) + " strings.")
+        user = (("Previous lines for context (do not translate): " + json.dumps(ctx, ensure_ascii=False) + "\n") if ctx else "") + \
+            "Lines: " + json.dumps(batch, ensure_ascii=False)
+        res = None
+        for _ in range(2):
+            r = _ollama("/api/chat", {"model": TRANSLATE_MODEL, "stream": False, "format": "json",
+                                      "options": {"temperature": 0.2},
+                                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+            try:
+                t = json.loads(r["message"]["content"])["t"]
+                if isinstance(t, list) and len(t) == len(batch):
+                    res = [str(x).strip() for x in t]
+                    break
+            except Exception:
+                pass
+        if res is None:  # 줄 수가 안 맞으면 한 줄씩
+            res = []
+            for line in batch:
+                r = _ollama("/api/chat", {"model": TRANSLATE_MODEL, "stream": False, "options": {"temperature": 0.2},
+                                          "messages": [{"role": "system", "content": f"Translate the {LANGS[src]} subtitle line into {LANGS[tgt]}. Reply with the translation only, one line."},
+                                                       {"role": "user", "content": line}]})
+                res.append(r["message"]["content"].strip().splitlines()[0] if r["message"]["content"].strip() else "")
+        out += res
+        if on_progress:
+            on_progress(len(out) / len(lines))
+    return out
+
+
+def _translate_cues(st, cues, src, langs):
+    lines = [c["t"].get(src, "") for c in cues]
+    for n, lang in enumerate(langs):
+        st.update(status="translate", lang=lang, progress=0)
+        tr = _translate(lines, src, lang, lambda f: st.update(progress=(n + f) / len(langs)))
+        for c, t in zip(cues, tr):
+            c["t"][lang] = t
+
+
+def _save_cues(pid, cues, src, langs):
+    with _plock:
+        p = _pload(pid)
+        p["subs"] = {**_subs(p), "src": src, "langs": langs, "cues": cues}
+        _psave(p)
+
+
+def _make_subs(pid, st, req, clips):
+    try:
+        p = _pload(pid)
+        voice = p.get("voice")
+        st.update(status="stt", progress=0)
+        if voice:
+            audio, off = VOICES / voice["file"], voice["offset"]
+        else:  # 타임라인 소리를 wav 로 뽑아서 인식
+            audio, off = CACHE / f"tl_{pid}.wav", 0.0
+            args, chains, _ = _clip_inputs(clips, 0, 0, video=False)
+            graph = ";".join(chains) + ";" + "".join(f"[a{k}]" for k in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[a]"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", *args, "-filter_complex", graph, "-map", "[a]", "-ac", "1", "-ar", "16000",
+                            str(audio)], check=True)
+        words = make_short.transcribe(audio, on_progress=lambda f: st.update(progress=f), language=req.src)
+        if not words:
+            raise RuntimeError("말소리를 찾지 못했어요")
+        phrases = make_short.group_words(words, _OneLine(max(6, req.maxc)))
+        cues = []
+        for i, ph in enumerate(phrases):
+            nxt = phrases[i + 1]["start"] if i + 1 < len(phrases) else None
+            end = nxt if nxt is not None and nxt - ph["end"] < 0.8 else ph["end"] + 0.4
+            cues.append({"s": round(ph["start"] + off, 3), "e": round(end + off, 3), "t": {req.src: ph["text"]}})
+        cues = [c for c in cues if c["e"] > 0]
+        langs = _clean_langs(req.src, req.langs)
+        _save_cues(pid, cues, req.src, langs)  # 인식 결과는 번역 전에도 먼저 저장
+        _translate_cues(st, cues, req.src, langs)
+        _save_cues(pid, cues, req.src, langs)
+        st.update(status="done", progress=1)
+    except Exception as e:
+        st.update(status="error", error=str(e)[:300])
+
+
+def _retranslate(pid, st, src, langs):
+    try:
+        cues = _subs(_pload(pid))["cues"]
+        _translate_cues(st, cues, src, langs)
+        _save_cues(pid, cues, src, langs)
+        st.update(status="done", progress=1)
+    except Exception as e:
+        st.update(status="error", error=str(e)[:300])
+
+
+def _start_sub_job(pid, target, *args):
+    st = subjobs.setdefault(pid, {"status": "idle", "progress": 0, "error": None})
+    if st["status"] in ("stt", "translate"):
+        raise HTTPException(409, "이미 자막을 만드는 중이에요")
+    st.update(status="stt", progress=0, error=None, lang=None)
+    threading.Thread(target=target, args=(pid, st, *args), daemon=True).start()
+    return st
+
+
+@app.post("/api/projects/{pid}/subs/make")
+def make_subs(pid: str, req: MakeSubs):
+    p = _pload(pid)
+    if req.src not in LANGS:
+        raise HTTPException(400, "지원하지 않는 언어")
+    clips = _clip_list(req.timeline) if req.timeline else []
+    if not p.get("voice") and not clips:
+        raise HTTPException(400, "음성을 넣거나 타임라인에 영상을 넣어 주세요")
+    return _start_sub_job(pid, _make_subs, req, clips)
+
+
+@app.post("/api/projects/{pid}/subs/translate")
+def retranslate(pid: str, req: MakeSubs):
+    p = _pload(pid)
+    if not _subs(p)["cues"]:
+        raise HTTPException(400, "먼저 자막을 만들어 주세요")
+    st = _start_sub_job(pid, _retranslate, req.src, _clean_langs(req.src, req.langs))
+    st["status"] = "translate"
+    return st
+
+
+def _font_for(lang):
+    if lang in CJK_FONTS:
+        for name, path in CJK_FONTS[lang]:
+            if Path(path).exists():
+                return name, path
+    path = make_short.find_font(None)
+    return ImageFont.truetype(str(path), 20).getname()[0], path
+
+
+def sub_sizes(subs, W, H):
+    """언어별 글자 크기(px): 첫 줄(원문) 기준, 번역 줄은 0.78배."""
+    base = min(W, H) * 0.068 * subs["size"]
+    return [round(base if i == 0 else base * 0.78) for i in range(1 + len(subs["langs"]))]
+
+
+def _write_ass(subs, W, H, out):
+    """언어마다 한 줄. 화면 폭을 넘는 줄은 그 줄만 글자를 줄임."""
+    order = [subs["src"], *subs["langs"]]
+    fonts = {l: _font_for(l) for l in order}
+    sizes = sub_sizes(subs, W, H)
+    maxw = W * 0.92
+    events = []
+    for c in subs["cues"]:
+        parts = []
+        for lang, fs in zip(order, sizes):
+            t = (c["t"].get(lang) or "").replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/").strip()
+            if not t:
+                continue
+            name, path = fonts[lang]
+            w = ImageFont.truetype(str(path), fs).getlength(t)
+            f = int(fs * maxw / w) if w > maxw else fs
+            parts.append(f"{{\\fn{name}\\fs{f}\\bord{max(2, round(f * 0.08))}}}{t}")
+        if parts:
+            events.append(f"Dialogue: 0,{make_short.ass_time(c['s'])},{make_short.ass_time(c['e'])},Sub,,0,0,0,,"
+                          f"{{\\an5\\pos({W // 2},{round(subs['y'] * H)})}}" + "\\N".join(parts))
+    out.write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,{fonts[order[0]][0]},{sizes[0]},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+""" + "\n".join(events) + "\n", encoding="utf-8")
+
+
 exports = {}  # 프로젝트 id -> 내보내기 상태
 IDLE = {"status": "idle", "progress": 0.0, "url": None, "error": None}
 
@@ -564,8 +890,8 @@ def _atempo(sp):
     return parts + [sp]
 
 
-def _export(st, clips, out, W, H):
-    """클립들을 이어 붙여 W×H 30fps mp4 로 내보냄 (크롭 후 화면 비율이 다르면 검정 여백)."""
+def _clip_inputs(clips, W, H, video=True):
+    """클립마다 ffmpeg 입력과 필터 체인 [v{k}] [a{k}] 을 만듦."""
     FPS = make_short.FPS
     args, chains, n = [], [], 0
     for k, (path, info, a, b, sp, cr) in enumerate(clips):
@@ -580,13 +906,34 @@ def _export(st, clips, out, W, H):
         tempo = ""
         if info["audio"] and sp != 1:
             tempo = "," + ",".join(f"atempo={t:.6f}" for t in _atempo(sp))
-        crop = f"crop=iw*{cr.w:.5f}:ih*{cr.h:.5f}:iw*{cr.x:.5f}:ih*{cr.y:.5f}," if cr else ""
-        chains.append(f"[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},{crop}scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
-                      f"setsar=1,fps={FPS},format=yuv420p[v{k}];"
-                      f"[{ai}]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
+        if video:
+            crop = f"crop=iw*{cr.w:.5f}:ih*{cr.h:.5f}:iw*{cr.x:.5f}:ih*{cr.y:.5f}," if cr else ""
+            chains.append(f"[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},{crop}scale={W}:{H}:force_original_aspect_ratio=decrease,"
+                          f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS},format=yuv420p[v{k}]")
+        chains.append(f"[{ai}]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
+    return args, chains, n
+
+
+def _voice_chain(n, voice):
+    """음성 트랙(입력 n번)을 타임라인 위치(offset 초)에 맞춤 → [nv]"""
+    off = voice["offset"]
+    shift = f"adelay={int(off * 1000)}:all=1" if off >= 0 else f"atrim=start={-off:.3f},asetpts=PTS-STARTPTS"
+    return f"[{n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={voice.get('vol', 1.0):.3f},{shift}[nv]"
+
+
+def _export(st, clips, out, W, H, voice=None, mute=False, ass=None):
+    """클립들을 이어 붙여 W×H 30fps mp4 로 내보냄 (크롭 후 화면 비율이 다르면 검정 여백). 음성 트랙을 섞고 자막을 구움."""
+    args, chains, n = _clip_inputs(clips, W, H)
     total = sum((b - a) / sp for _, _, a, b, sp, _ in clips)
     graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(len(clips))) + \
-        f"concat=n={len(clips)}:v=1:a=1[v][a]"
+        f"concat=n={len(clips)}:v=1:a=1[v0][a0]"
+    graph += f";[v0]subtitles=filename={ass}[v]" if ass else ";[v0]null[v]"
+    graph += f";[a0]volume={0 if mute else 1}[a1]"
+    if voice:
+        args += ["-i", str(VOICES / voice["file"])]
+        graph += ";" + _voice_chain(n, voice) + ";[a1][nv]amix=inputs=2:duration=first:normalize=0[a]"
+    else:
+        graph += ";[a1]anull[a]"
     try:
         make_short.run_ffmpeg([*args, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *make_short.ENCODE, str(out)],
                               total, lambda p: st.update(progress=p))
@@ -595,12 +942,7 @@ def _export(st, clips, out, W, H):
         st.update(status="error", error=str(e)[:300])
 
 
-@app.post("/api/projects/{pid}/export")
-def start_export(pid: str, p: Project):
-    name = _pload(pid)["name"]
-    st = exports.setdefault(pid, dict(IDLE))
-    if st["status"] == "running":
-        raise HTTPException(409, "이미 내보내는 중이에요")
+def _clip_list(p):
     clips = []
     for c in p.clips:
         path, _, _, _ = _media(c.m)
@@ -612,14 +954,34 @@ def start_export(pid: str, p: Project):
                 x, y = min(max(cr.x, 0), 0.95), min(max(cr.y, 0), 0.95)
                 cr = Crop(x=x, y=y, w=min(max(cr.w, 0.02), 1 - x), h=min(max(cr.h, 0.02), 1 - y))
             clips.append((path, info, a, b, min(max(c.s, 0.1), 10), cr))
+    return clips
+
+
+def _canvas(p):
+    W, H = p.size if p.size and len(p.size) == 2 else (make_short.W, make_short.H)
+    return tuple(min(max(int(v) // 2 * 2, 16), 3840) for v in (W, H))
+
+
+@app.post("/api/projects/{pid}/export")
+def start_export(pid: str, p: Project):
+    saved = _pload(pid)
+    st = exports.setdefault(pid, dict(IDLE))
+    if st["status"] == "running":
+        raise HTTPException(409, "이미 내보내는 중이에요")
+    clips = _clip_list(p)
     if not clips:
         raise HTTPException(400, "타임라인이 비어 있어요")
-    safe = "".join(ch for ch in name if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "edit"
+    safe = "".join(ch for ch in saved["name"] if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "edit"
     out = EXPORTS / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    W, H = _canvas(p)
+    subs = _subs(saved)
+    ass = None
+    if subs["on"] and subs["cues"]:
+        ass = CACHE / f"subs_{pid}.ass"
+        _write_ass(subs, W, H, ass)
     st.update(status="running", progress=0.0, url=None, error=None)
-    W, H = p.size if p.size and len(p.size) == 2 else (make_short.W, make_short.H)
-    W, H = (min(max(int(v) // 2 * 2, 16), 3840) for v in (W, H))
-    threading.Thread(target=_export, args=(st, clips, out, W, H), daemon=True).start()
+    threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass),
+                     daemon=True).start()
     return {"ok": True}
 
 
@@ -631,6 +993,7 @@ def export_status(pid: str):
 app.mount("/jobs", StaticFiles(directory=JOBS), name="jobs")
 app.mount("/media", StaticFiles(directory=MEDIA), name="media")
 app.mount("/exports", StaticFiles(directory=EXPORTS), name="exports")
+app.mount("/voices", StaticFiles(directory=VOICES), name="voices")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)
