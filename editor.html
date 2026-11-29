@@ -1178,6 +1178,8 @@ tl.addEventListener('pointerdown', e => {
     if (e.target.classList.contains('h')) {
       setSel(k);
       drag = { type: 'ttrim', x: f.x, side: e.target.classList.contains('l') ? 'l' : 'r', cx: e.clientX, t: f.x.t, d: f.x.d, snap: snapshot() };
+    } else if (sels.has(k) && sels.size > 1) {  // 여러 개 고른 것 중 하나를 잡으면 다 같이 시간 이동
+      drag = groupDrag(k, f.x.t, f.x.d, e);
     } else {
       setSel(k);
       drag = { type: 'tmove', k, el: txEl, cx: e.clientX, cy: e.clientY, t: f.x.t, moved: false };
@@ -1207,9 +1209,14 @@ tl.addEventListener('pointerdown', e => {
       return;
     }
     // 메인 트랙에서 여러 개 고른 것 중 하나를 잡으면 함께 순서 이동, 그 밖엔 한 개를 트랙 사이로도 이동
+    const f = findClip(k);
+    if (f.tr >= 0 && sels.has(k) && sels.size > 1) {  // 위 트랙 클립: 고른 텍스트·위 트랙 클립 다 같이 시간 이동
+      drag = groupDrag(k, f.c.t, len(f.c), e);
+      render(); tl.setPointerCapture(e.pointerId);
+      return;
+    }
     const group = sels.has(k) && sels.size > 1 && selClips().length === sels.size;
     if (!group) setSel(k); else sel = k;
-    const f = findClip(k);
     drag = { type: 'move', k, group, x: e.clientX, y: e.clientY, moved: false, from: f.tr, t0: f.tr < 0 ? startOf(f.idx) : f.c.t,
              els: group ? [...track.children].filter(el => sels.has(el.dataset.k)) : [clipEl] };
     render(); drawSpeed();
@@ -1235,8 +1242,23 @@ function boxSelect(d, e) {
   sel = [...sels].pop() || null;
   render();
 }
+function groupDrag(k, t0, L, e) {  // 고른 텍스트 + 위 트랙 클립 (메인 트랙은 순서대로라 제외)
+  sel = k;
+  const items = [...allTexts().filter(x => sels.has(x.k)), ...tracks.flat().filter(c => sels.has(c.k))];
+  return { type: 'gmove', k, t0, L, cx: e.clientX, moved: false, minT: Math.min(...items.map(x => x.t)),
+           els: [...tl.querySelectorAll('.tx, .clip.ov')].filter(el => sels.has(el.dataset.k)) };
+}
 tl.addEventListener('pointermove', e => {
   if (!drag) return;
+  if (drag.type === 'gmove') {
+    const dx = e.clientX - drag.cx;
+    if (!drag.moved && Math.abs(dx) < 5) return;
+    drag.moved = true; drag.dx = dx;
+    const dt = Math.max(snapT(drag.t0 + dx / pps, drag.L, drag.k) - drag.t0, -drag.minT);  // 맨 앞 블록이 0초 밖으로 안 나가게
+    for (const el of drag.els) { el.classList.add('drag'); el.style.transform = `translateX(${dt * pps}px)`; }
+    drag.dt = dt;
+    return;
+  }
   if (drag.type === 'ttrim') {
     const x = drag.x, dt = (e.clientX - drag.cx) / pps;
     if (drag.side === 'l') { const t = Math.min(Math.max(drag.t + dt, 0), drag.t + drag.d - MIN_LEN); x.d = drag.d - (t - drag.t); x.t = t; }
@@ -1323,6 +1345,24 @@ tl.addEventListener('pointerup', () => {
   if (d.type === 'ttrim') {
     const after = { t: d.x.t, d: d.x.d };
     if (after.t !== d.t || after.d !== d.d) { d.x.t = d.t; d.x.d = d.d; commit(() => { d.x.t = after.t; d.x.d = after.d; }); }
+    return;
+  }
+  if (d.type === 'gmove') {
+    for (const el of d.els) { el.classList.remove('drag'); el.style.transform = ''; }
+    if (!d.moved) { setSel(d.k); return render(); }
+    const dt = d.dt || 0;
+    if (Math.abs(dt) < 1e-6) return render();
+    commit(() => {  // 다 빼고 같은 트랙에 같은 만큼 옮겨 다시 놓음 (서로 간격은 그대로)
+      const tx = [], ov = [];
+      texts.forEach((row, ln) => row.forEach(x => { if (sels.has(x.k)) tx.push([x, ln]); }));
+      tracks.forEach((row, ti) => row.forEach(c => { if (sels.has(c.k)) ov.push([c, ti]); }));
+      texts = texts.map(r => r.filter(x => !sels.has(x.k)));
+      tracks = tracks.map(r => r.filter(c => !sels.has(c.k)));
+      const order = (a, b) => (dt > 0 ? b[0].t - a[0].t : a[0].t - b[0].t);  // 가는 쪽 앞의 것부터
+      tx.sort(order).forEach(([x, ln]) => placeText(x, ln, x.t + dt));
+      ov.sort(order).forEach(([c, ti]) => placeOverlay(c, ti, c.t + dt));
+      pruneTexts(); pruneTracks();
+    });
     return;
   }
   if (d.type === 'tmove') {
