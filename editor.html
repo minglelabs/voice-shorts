@@ -75,6 +75,12 @@
   .tools .time b { color:#fff; font-weight:500; }
   #play { font-size:15px; width:34px; justify-content:center; }
   #zoom { width:110px; accent-color:#fff; }
+  .speed { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+  .speed.off { opacity:.3; pointer-events:none; }
+  #spd { width:110px; accent-color:#7ee2a8; }
+  #spdNum { width:54px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px 5px;
+            font:inherit; font-size:13px; text-align:right; }
+  #spd1 { padding:4px 7px !important; }
 
   /* 타임라인 */
   #tl { position:relative; height:214px; flex:none; overflow-x:auto; overflow-y:hidden; border-top:1px solid var(--line);
@@ -158,6 +164,12 @@
   <span class="time"><button id="play" title="재생/정지 (Space)">▶</button></span>
   <span class="time" style="margin:0"><b id="cur">0:00.0</b> / <span id="tot2">0:00.0</span></span>
   <span class="time" style="margin-left:auto"></span>
+  <span class="speed" title="선택한 클립(없으면 재생 위치의 클립) 속도">속도
+    <input id="spd" type="range" min="0" max="1000" value="500">
+    <input id="spdNum" type="number" min="0.1" max="10" step="0.1" value="1">x
+    <button id="spd1" title="1배로">1x</button>
+  </span>
+  <span class="sep"></span>
   <button id="zoomOut" title="축소">−</button>
   <input id="zoom" type="range" min="0" max="1000" value="500">
   <button id="zoomIn" title="확대">+</button>
@@ -192,7 +204,8 @@ let playing = false, cur = -1, loading = false;
 let loaded = false;
 
 // ---------- 모델 ----------
-const len = c => c.o - c.i;
+const sp = c => c.s || 1;  // 클립 속도 (0.1~10배)
+const len = c => (c.o - c.i) / sp(c);  // 타임라인에서 차지하는 길이
 const total = () => clips.reduce((s, c) => s + len(c), 0);
 const startOf = idx => clips.slice(0, idx).reduce((s, c) => s + len(c), 0);
 function clipAt(t) {  // t 위치의 클립 번호 (끝이면 마지막)
@@ -218,7 +231,7 @@ function changed() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => fetch('/api/editor/project', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clips: clips.map(({ m, i, o }) => ({ m, i, o })) }),
+    body: JSON.stringify({ clips: clips.map(({ m, i, o, s }) => ({ m, i, o, s: s || 1 })) }),
   }), 300);
 }
 
@@ -226,7 +239,7 @@ function changed() {
 function where() {  // 재생 위치의 (클립 번호, 클립 안 원본 시간)
   if (!clips.length) return null;
   const k = clipAt(T), c = clips[k];
-  return { k, c, local: c.i + (T - startOf(k)) };
+  return { k, c, local: c.i + (T - startOf(k)) * sp(c) };
 }
 function split() {
   const w = where();
@@ -293,12 +306,12 @@ function render() {
     e.style.left = PAD + s * pps + 'px';
     e.style.width = Math.max(len(c) * pps, 4) + 'px';
     e.classList.toggle('sel', c.k === sel);
-    e.querySelector('.lb').textContent = `${m.name || '없는 영상'} · ${tc(len(c))}`;
+    e.querySelector('.lb').textContent = `${sp(c) !== 1 ? sp(c) + 'x · ' : ''}${m.name || '없는 영상'} · ${tc(len(c))}`;
     const wv = e.querySelector('.wv');
     if (m.wave) {
       wv.style.backgroundImage = `url(${m.wave})`;
-      wv.style.backgroundSize = `${m.duration * pps}px 100%`;
-      wv.style.backgroundPosition = `${-c.i * pps}px 0`;
+      wv.style.backgroundSize = `${m.duration * pps / sp(c)}px 100%`;
+      wv.style.backgroundPosition = `${-c.i * pps / sp(c)}px 0`;
     } else wv.style.backgroundImage = 'none';
     e._s = s;
     s += len(c);
@@ -313,6 +326,7 @@ function render() {
   $('pv').hidden = !clips.length; $('emptyPv').hidden = !!clips.length;
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('del').disabled = !clips.some(c => c.k === sel);
+  drawSpeed();
   ['split', 'delL', 'delR', 'play', 'exportBtn'].forEach(id => $(id).disabled = !clips.length);
   if ($('exportBtn').dataset.busy) $('exportBtn').disabled = true;
   $('zoom').value = Math.round(1000 * Math.log(pps / ppsMin()) / Math.log(PPS_MAX / ppsMin()));
@@ -327,7 +341,7 @@ function drawFrames() {  // 썸네일 칸: 보이는 구간만 그림
     const fr = e.querySelector('.fr'), tw = m.tile_w, left = PAD + e._s * pps, w = len(c) * pps;
     const html = [];
     for (let x = Math.max(0, Math.floor((x0 - left) / tw) * tw); x < Math.min(w, x1 - left); x += tw) {
-      const t = c.i + (x + tw / 2) / pps;
+      const t = c.i + (x + tw / 2) / pps * sp(c);
       const f = Math.min(Math.max(Math.floor(t / m.duration * m.frames), 0), m.frames - 1);
       html.push(`<i style="left:${x}px;width:${tw}px;background-image:url(${m.strip});background-position:${-f * tw}px 0"></i>`);
     }
@@ -373,6 +387,7 @@ async function show(k, local) {  // 클립 k 의 원본 local 초 화면 띄우�
     loading = true; await once(pv, 'loadedmetadata'); loading = false;
   }
   pv.currentTime = local;
+  pv.playbackRate = sp(clips[k]);
 }
 let seekBusy = false, seekNext = null;
 async function seek(t) {  // 끌면서 빠르게 호출돼도 마지막 위치만 반영
@@ -383,7 +398,7 @@ async function seek(t) {  // 끌면서 빠르게 호출돼도 마지막 위치�
   seekBusy = true;
   const k = clipAt(T);
   cur = k;
-  await show(k, clips[k].i + (T - startOf(k)));
+  await show(k, clips[k].i + (T - startOf(k)) * sp(clips[k]));
   seekBusy = false;
   if (seekNext !== null) { const n = seekNext; seekNext = null; seek(n); }
 }
@@ -392,7 +407,7 @@ async function play() {
   if (T >= total() - 0.05) T = 0;
   playing = true; $('play').textContent = '❚❚';
   cur = clipAt(T);
-  await show(cur, clips[cur].i + (T - startOf(cur)));
+  await show(cur, clips[cur].i + (T - startOf(cur)) * sp(clips[cur]));
   if (!playing) return;
   pv.play().catch(() => {});
   requestAnimationFrame(tick);
@@ -404,13 +419,13 @@ async function tick() {
     const c = clips[cur];
     if (!c) return stop();
     const vt = pv.currentTime;
-    T = startOf(cur) + Math.max(vt - c.i, 0);
+    T = startOf(cur) + Math.max(vt - c.i, 0) / sp(c);
     if (vt >= c.o - FRAME / 2 || pv.ended) {  // 다음 클립으로
       cur++;
       if (cur >= clips.length) { stop(); T = total(); placePlayhead(); return; }
       const n = clips[cur];
       T = startOf(cur);
-      if (!(n.m === c.m && Math.abs(n.i - vt) < 0.06)) {
+      if (!(n.m === c.m && Math.abs(n.i - vt) < 0.06 && sp(n) === sp(c))) {
         pv.pause();
         await show(cur, n.i);
         if (!playing) return;
@@ -449,12 +464,12 @@ tl.addEventListener('pointermove', e => {
   if (!drag) return;
   if (drag.type === 'scrub') return seek(xAt(e) / pps);
   if (drag.type === 'trim') {
-    const c = drag.c, m = media[c.m], dt = (e.clientX - drag.x) / pps;
+    const c = drag.c, m = media[c.m], dt = (e.clientX - drag.x) / pps * sp(c);
     if (drag.side === 'l') c.i = Math.min(Math.max(drag.i + dt, 0), c.o - MIN_LEN);
     else {
       c.o = Math.max(Math.min(drag.o + dt, m.duration), c.i + MIN_LEN);
       const end = startOf(clips.indexOf(c)) + len(c);  // 재생 위치에 착 붙기
-      if (Math.abs(end - T) * pps < 8) c.o = Math.max(Math.min(c.o + (T - end), m.duration), c.i + MIN_LEN);
+      if (Math.abs(end - T) * pps < 8) c.o = Math.max(Math.min(c.o + (T - end) * sp(c), m.duration), c.i + MIN_LEN);
     }
     render();
     show(clips.indexOf(c), drag.side === 'l' ? c.i : c.o - FRAME);
@@ -518,6 +533,38 @@ tl.addEventListener('wheel', e => {
 tl.addEventListener('scroll', () => requestAnimationFrame(() => { drawRuler(); drawFrames(); }));
 window.addEventListener('resize', () => render());
 
+// ---------- 속도 ----------
+const SP_MIN = 0.1, SP_MAX = 10;
+const spToSlider = v => Math.round(1000 * Math.log(v / SP_MIN) / Math.log(SP_MAX / SP_MIN));  // 0.1~10 로그 눈금 (가운데 = 1배)
+const sliderToSp = x => { const v = SP_MIN * Math.pow(SP_MAX / SP_MIN, x / 1000); return Math.round(v * (v < 1 ? 100 : 10)) / (v < 1 ? 100 : 10); };
+function speedTarget() { return clips.find(c => c.k === sel) || (clips.length ? clips[clipAt(T)] : null); }
+function drawSpeed() {
+  const c = speedTarget();
+  document.querySelector('.speed').classList.toggle('off', !c);
+  if (!c || document.activeElement === $('spdNum')) return;
+  $('spd').value = spToSlider(sp(c)); $('spdNum').value = sp(c);
+}
+let spdSnap = null;
+function setSpeed(v, final) {  // 끄는 동안엔 미리보기만, 손을 떼면 되돌리기 기록 1번
+  const c = speedTarget();
+  if (!c) return;
+  v = Math.min(Math.max(+v || 1, SP_MIN), SP_MAX);
+  const k = clips.indexOf(c), local = where() && where().k === k ? where().local : null;
+  if (!spdSnap) spdSnap = snapshot();
+  c.s = v;
+  if (local !== null) T = startOf(k) + (local - c.i) / v;  // 재생 위치는 같은 장면에 유지
+  if (final) {
+    const snap = spdSnap; spdSnap = null;
+    if (snap !== snapshot()) { undoStack.push(snap); redoStack = []; }
+    changed();
+  } else { render(); placePlayhead(); }
+}
+$('spd').oninput = () => { stop(); const v = sliderToSp($('spd').value); $('spdNum').value = v; setSpeed(v, false); };
+$('spd').onchange = () => setSpeed(sliderToSp($('spd').value), true);
+$('spdNum').onchange = () => { setSpeed($('spdNum').value, true); $('spdNum').blur(); };
+$('spdNum').onkeydown = e => { if (e.key === 'Enter') $('spdNum').blur(); };
+$('spd1').onclick = () => setSpeed(1, true);
+
 $('zoom').oninput = () => setPps(ppsMin() * Math.pow(PPS_MAX / ppsMin(), $('zoom').value / 1000), PAD + T * pps - tl.scrollLeft);
 $('zoomIn').onclick = () => setPps(pps * 1.4, PAD + T * pps - tl.scrollLeft);
 $('zoomOut').onclick = () => setPps(pps / 1.4, PAD + T * pps - tl.scrollLeft);
@@ -527,7 +574,7 @@ $('split').onclick = split; $('delL').onclick = deleteLeft; $('delR').onclick = 
 $('play').onclick = () => playing ? stop() : play();
 
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input[type=text], textarea')) return;
+  if (e.target.matches('input[type=text], input[type=number], textarea')) return;
   const mod = e.metaKey || e.ctrlKey;
   if (e.code === 'Space') { e.preventDefault(); playing ? stop() : play(); }
   else if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -618,7 +665,7 @@ $('exportBtn').onclick = async () => {
   stop();
   const r = await fetch('/api/editor/export', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clips: clips.map(({ m, i, o }) => ({ m, i, o })) }),
+    body: JSON.stringify({ clips: clips.map(({ m, i, o, s }) => ({ m, i, o, s: s || 1 })) }),
   });
   if (!r.ok) return toast((await r.json()).detail || '내보내기 실패');
   pollExport();
@@ -647,7 +694,7 @@ function toast(msg, ms = 1800) {
 (async () => {
   await loadMedia();
   const p = await fetch('/api/editor/project').then(r => r.json());
-  clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration) }));
+  clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1 }));
   loaded = true;
   pps = fitPps();
   render(); seek(0);

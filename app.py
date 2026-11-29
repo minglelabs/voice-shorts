@@ -387,6 +387,7 @@ class Clip(BaseModel):
     m: str  # 영상 id
     i: float  # 원본에서 시작(초)
     o: float  # 원본에서 끝(초)
+    s: float = 1.0  # 속도 (0.1~10배)
 
 
 class Project(BaseModel):
@@ -404,23 +405,38 @@ def put_project(p: Project):
 export = {"status": "idle", "progress": 0.0, "url": None, "error": None}
 
 
+def _atempo(sp):
+    """atempo 는 한 번에 0.5~2배만 확실하므로 여러 번 이어 붙임 (예: 0.1 = 0.5×0.5×0.5×0.8)."""
+    parts = []
+    while sp < 0.5:
+        parts.append(0.5)
+        sp /= 0.5
+    while sp > 2:
+        parts.append(2.0)
+        sp /= 2
+    return parts + [sp]
+
+
 def _export(clips, out):
     """클립들을 이어 붙여 1080x1920 30fps mp4 로 내보냄 (가로 영상은 위아래 검정 여백)."""
     W, H, FPS = make_short.W, make_short.H, make_short.FPS
     args, chains, n = [], [], 0
-    for k, (path, info, a, b) in enumerate(clips):
+    for k, (path, info, a, b, sp) in enumerate(clips):
         args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
         vi = n
         n += 1
         if info["audio"]:
             ai = f"{vi}:a:0"
         else:
-            args += ["-f", "lavfi", "-t", f"{b - a:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+            args += ["-f", "lavfi", "-t", f"{(b - a) / sp:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
             ai, n = f"{n}:a", n + 1
-        chains.append(f"[{vi}:v:0]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
+        tempo = ""
+        if info["audio"] and sp != 1:
+            tempo = "," + ",".join(f"atempo={t:.6f}" for t in _atempo(sp))
+        chains.append(f"[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
                       f"setsar=1,fps={FPS},format=yuv420p[v{k}];"
-                      f"[{ai}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
-    total = sum(b - a for _, _, a, b in clips)
+                      f"[{ai}]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
+    total = sum((b - a) / sp for _, _, a, b, sp in clips)
     graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(len(clips))) + \
         f"concat=n={len(clips)}:v=1:a=1[v][a]"
     try:
@@ -441,7 +457,7 @@ def start_export(p: Project):
         info = _probe(path)
         a, b = max(c.i, 0), min(c.o, info["duration"])
         if b - a > 0.03:
-            clips.append((path, info, a, b))
+            clips.append((path, info, a, b, min(max(c.s, 0.1), 10)))
     if not clips:
         raise HTTPException(400, "타임라인이 비어 있어요")
     out = EXPORTS / time.strftime("edit_%Y%m%d_%H%M%S.mp4")
