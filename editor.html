@@ -424,6 +424,7 @@ function deleteSel() {
 function addMedia(mid, at = clips.length) {
   const m = media[mid];
   if (!m) return;
+  if (m.kind === 'pending') return toast('Photos 에서 원본을 받는 중이에요. 잠시 뒤에 넣어 주세요');
   if (!pmedia.includes(mid)) setPmedia([...pmedia, mid]);  // 저장할 때 서버에도 담김
   commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.image ? PHOTO_LEN : m.duration }; clips.splice(at, 0, c); sel = c.k; T = startOf(at); });
   if (clips.length === 1) fit();
@@ -914,8 +915,16 @@ let mediaSig = '', pmedia = [], binSig = '';
 function setPmedia(list) { pmedia = list; drawBin(); }
 async function loadMedia() {
   const list = await fetch('/api/media').then(r => r.json());
-  const sig = JSON.stringify(list.map(m => [m.id, m.url, m.duration]));
+  const sig = JSON.stringify(list.map(m => [m.id, m.url, m.duration, m.kind]));
+  const prev = media;
   media = Object.fromEntries(list.map(m => [m.id, m]));
+  // Photos 원본을 받아 사진(3초) → 영상이 된 경우: 그 클립을 영상 전체 길이로 (서버 저장본과 맞춤)
+  let grown = false;
+  for (const c of clips) {
+    const a = prev[c.m], b = media[c.m];
+    if (a && b && a.image && !b.image) { if (c.i === 0 && c.o <= PHOTO_LEN + 0.01) c.o = b.duration; else c.o = Math.min(c.o, b.duration); grown = true; }
+  }
+  if (grown) { fit(); changed(); }
   if (sig === mediaSig) return;
   mediaSig = sig; binSig = '';
   drawBin();
@@ -928,7 +937,7 @@ function card(m, inProject) {
   d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
   const mid = Math.floor(m.frames / 3);
   d.innerHTML = `<div class="pv"></div><div class="nm"></div>
-    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : m.image ? '사진' : '올린 영상'}</span><span>${m.image ? '' : tc(m.duration)}</span></div>
+    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : m.kind === 'pending' ? 'Photos 원본 받는 중…' : m.image ? '사진' : '올린 영상'}</span><span>${m.image ? '' : tc(m.duration)}</span></div>
     <button class="add" title="타임라인 끝에 추가">+</button>${inProject ? '<button class="del" title="이 프로젝트에서 빼기">×</button>' : ''}`;
   d.querySelector('.nm').textContent = m.name; d.title = m.name;
   const pvEl = d.querySelector('.pv');
@@ -936,6 +945,7 @@ function card(m, inProject) {
   pvEl.style.backgroundSize = `${m.frames * 100}% 100%`;
   pvEl.style.backgroundPosition = `${m.frames > 1 ? mid / (m.frames - 1) * 100 : 0}% 0`;
   d.querySelector('.add').onclick = () => addMedia(m.id);
+  if (m.kind === 'pending') { d.draggable = false; d.style.opacity = .5; d.querySelector('.add').remove(); }
   const del = d.querySelector('.del');
   if (del) del.onclick = async () => {
     const n = clips.filter(c => c.m === m.id).length;
@@ -957,7 +967,8 @@ function drawBin() {
   const sig = JSON.stringify([mine.map(m => m.id), others.map(m => m.id)]);
   if (sig === binSig) return;
   binSig = sig;
-  $('mCount').textContent = `이 프로젝트 영상 ${mine.length}개`;
+  const pend = mine.filter(m => m.kind === 'pending').length;
+  $('mCount').textContent = `이 프로젝트 영상 ${mine.length}개` + (pend ? ` · Photos 원본 받는 중 ${pend}개 남음` : '');
   $('addAll').hidden = !mine.length;
   $('media').innerHTML = mine.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">아직 담은 영상이 없어요. 위에 끌어다 놓거나, 아래 쇼츠 만들기 탭 영상의 + 를 누르세요.</div>';
   mine.forEach(m => $('media').append(card(m, true)));
@@ -966,7 +977,7 @@ function drawBin() {
 }
 $('jobsTg').onclick = () => { $('jobs').hidden = !$('jobs').hidden; $('jobsTg').textContent = $('jobs').hidden ? '펼치기' : '접기'; };
 $('addAll').onclick = () => {
-  const ids = pmedia.filter(id => media[id]);
+  const ids = pmedia.filter(id => media[id] && media[id].kind !== 'pending');
   if (!ids.length) return;
   commit(() => { for (const id of ids) clips.push({ k: uid(), m: id, i: 0, o: media[id].image ? PHOTO_LEN : media[id].duration }); });
   fit(); toast(`${ids.length}개를 타임라인 끝에 넣었어요`);
@@ -982,8 +993,10 @@ async function upload(files) {
     const r = await fetch(`/api/projects/${PID}/media`, { method: 'POST', body: fd }).then(r => r.json());
     await loadMedia();
     setPmedia(r.media);
-    if (!clips.length) r.ids.forEach(id => addMedia(id));  // 빈 타임라인이면 바로 붙임
-    toast(r.skipped.length ? `영상이 아니라 건너뜀: ${r.skipped.join(', ')}` : `${r.ids.length}개 담았어요` + (clips.length ? ' · + 로 타임라인에 넣기' : ''));
+    const ready = r.ids.filter(id => media[id] && media[id].kind !== 'pending');
+    if (!clips.length) ready.forEach(id => addMedia(id));  // 빈 타임라인이면 바로 붙임
+    if (ready.length < r.ids.length) toast(`Photos 앱에서 끌어온 ${r.ids.length - ready.length}개는 미리보기만 넘어와서, 원본 영상을 보관함에서 받는 중이에요 (Photos 제어 허용 창이 뜨면 허용)`, 7000);
+    else toast(r.skipped.length ? `영상이 아니라 건너뜀: ${r.skipped.join(', ')}` : `${r.ids.length}개 담았어요` + (clips.length ? ' · + 로 타임라인에 넣기' : ''));
   } catch { toast('업로드 실패: 서버가 켜져 있는지 확인해 주세요'); }
 }
 $('drop').onclick = () => $('file').click();
