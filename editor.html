@@ -478,11 +478,26 @@ const allTexts = () => texts.flat();
 function findText(k) { for (let ln = 0; ln < texts.length; ln++) { const i = texts[ln].findIndex(x => x.k === k); if (i >= 0) return { x: texts[ln][i], ln, i }; } return null; }
 const total = () => Math.max(mainLen(), ...tracks.flat().map(c => c.t + len(c)), ...allTexts().map(x => x.t + x.d));
 const textFits = (row, t, d) => row.every(x => x.t + x.d <= t + 1e-6 || x.t >= t + d - 1e-6);
-function placeText(x, ln, t) {  // 텍스트 트랙 ln 에 t 초로, 겹치면 위 트랙(없으면 새 트랙)
+function nestle(row, t, L, lenOf, k) {  // 조금(길이의 40%, 최소 0.5초) 겹치면 옆 블록에 딱 붙인 시각, 많이 겹치면 null
+  const tol = Math.max(0.5, L * 0.4);
+  for (let n = 0; n < 3; n++) {
+    const hit = row.find(o => o.k !== k && o.t < t + L - 1e-6 && o.t + lenOf(o) > t + 1e-6);
+    if (!hit) return t;
+    const end = hit.t + lenOf(hit);
+    if (hit.t <= t && end - t <= tol) t = end;  // 앞 블록 끝에
+    else if (hit.t > t && t + L - hit.t <= tol) t = hit.t - L;  // 뒤 블록 앞에
+    else return null;
+    if (t < -1e-6) return null;
+  }
+  return null;
+}
+function placeText(x, ln, t) {  // 텍스트 트랙 ln 에 t 초로 (조금 겹치면 옆에 딱 붙이고, 많이 겹치면 위 트랙·새 트랙)
   x.t = Math.max(0, t);
   if (ln === 'new') ln = texts.length;
-  for (let j = ln; j < texts.length; j++)
-    if (textFits(texts[j], x.t, x.d)) { texts[j].push(x); texts[j].sort((a, b) => a.t - b.t); return j; }
+  for (let j = ln; j < texts.length; j++) {
+    const at = nestle(texts[j], x.t, x.d, o => o.d, x.k);
+    if (at !== null) { x.t = Math.max(0, at); texts[j].push(x); texts[j].sort((a, b) => a.t - b.t); return j; }
+  }
   texts.push([x]);
   return texts.length - 1;
 }
@@ -496,11 +511,13 @@ function findClip(k) {  // → { c, tr: -1(메인) | 트랙 번호, idx }
 function removeClip(k) { clips = clips.filter(c => c.k !== k); tracks = tracks.map(t => t.filter(c => c.k !== k)); }
 const pruneTracks = () => { tracks = tracks.filter(t => t.length); };
 const fitsIn = (tr, t, L) => tr.every(c => c.t + len(c) <= t + 1e-6 || c.t >= t + L - 1e-6);
-function placeOverlay(c, ti, t) {  // 트랙 ti 에 t 초로 놓기, 겹치면 그 위 빈 트랙(없으면 새 트랙)
+function placeOverlay(c, ti, t) {  // 트랙 ti 에 t 초로 (조금 겹치면 옆에 딱 붙이고, 많이 겹치면 위 트랙·새 트랙)
   c.t = Math.max(0, t);
   if (ti === 'new') ti = tracks.length;
-  for (let j = ti; j < tracks.length; j++)
-    if (fitsIn(tracks[j], c.t, len(c))) { tracks[j].push(c); tracks[j].sort((a, b) => a.t - b.t); return j; }
+  for (let j = ti; j < tracks.length; j++) {
+    const at = nestle(tracks[j], c.t, len(c), len, c.k);
+    if (at !== null) { c.t = Math.max(0, at); tracks[j].push(c); tracks[j].sort((a, b) => a.t - b.t); return j; }
+  }
   tracks.push([c]);
   return tracks.length - 1;
 }
@@ -621,7 +638,7 @@ function pasteTexts(list) {  // 텍스트: 재생 위치부터, 서로 간격은
 function pasteAt(at, list) {
   const cs = list.filter(c => media[c.m] && media[c.m].kind !== 'pending');
   if (!cs.length) return toast(list.length ? '붙여넣을 영상이 없어졌어요' : '먼저 ⌘C 로 클립을 복사하세요');
-  const add = [...new Set(cs.map(c => c.m))].filter(id => !pmedia.includes(id));
+  const add = [...new Set(cs.map(c => c.m))].filter(id => !pmedia.includes(id) && id !== BLACK);
   if (add.length) setPmedia([...pmedia, ...add]);  // 다른 프로젝트에서 복사한 영상도 이 프로젝트에 담김
   commit(() => {
     const nc = cs.map(c => ({ ...c, k: uid(), c: c.c ? { ...c.c } : null }));
@@ -673,7 +690,7 @@ function addMedia(mid, at = clips.length) {
   const m = media[mid];
   if (!m) return;
   if (m.kind === 'pending') return toast('Photos 에서 원본을 받는 중이에요. 잠시 뒤에 넣어 주세요');
-  if (!pmedia.includes(mid)) setPmedia([...pmedia, mid]);  // 저장할 때 서버에도 담김
+  if (!pmedia.includes(mid) && mid !== BLACK) setPmedia([...pmedia, mid]);  // 저장할 때 서버에도 담김
   commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.image ? PHOTO_LEN : m.duration }; clips.splice(at, 0, c); setSel(c.k); T = startOf(at); });
   if (clips.length === 1) fit();
 }
@@ -866,7 +883,8 @@ const pv = $('pv');
 function once(el, ev) { return new Promise(r => el.addEventListener(ev, r, { once: true })); }
 let shownK = -1;  // 지금 미리보기에 띄운 클립
 const pi = $('pi');
-const PHOTO_LEN = 3;  // 사진을 넣으면 기본 3초
+const PHOTO_LEN = 3;  // 사진·검정 화면을 넣으면 기본 3초
+const BLACK = 'b_black';  // 검정 화면 (가상 영상)
 const isImg = k => !!(clips[k] && media[clips[k].m] && media[clips[k].m].image);
 let imgT0 = 0;  // 사진 클립 재생: 이 클립을 0초부터 봤다면 시작했을 시각(performance.now)
 async function show(k, local) {  // 클립 k 의 원본 local 초 화면 띄우기
@@ -1371,13 +1389,15 @@ new ResizeObserver(() => layoutPreview()).observe($('stage'));
 const FULL = { x: 0, y: 0, w: 1, h: 1 };
 const RATIOS = { '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080], '4:5': [1080, 1350] };
 function cropAspect(c) {  // 크롭한 화면의 가로/세로
+  if (c.m === BLACK) { const [w, h] = canvasWH(); return w / h; }  // 검정 화면은 화면 전체
   const m = media[c.m], r = c.c || FULL;
   return m ? (r.w * m.width) / (r.h * m.height) : 9 / 16;
 }
 function canvasWH() {  // 내보낼 크기. 원본 = 첫 클립 모양, 긴 변 1920
   if (RATIOS[ratio]) return RATIOS[ratio];
-  if (!clips.length || !media[clips[0].m]) return [1080, 1920];
-  const a = cropAspect(clips[0]), even = v => Math.max(2, Math.round(v / 2) * 2);
+  const first = clips.find(c => c.m !== BLACK && media[c.m]);
+  if (!first) return [1080, 1920];
+  const a = cropAspect(first), even = v => Math.max(2, Math.round(v / 2) * 2);
   return a >= 1 ? [1920, even(1920 / a)] : [even(1920 * a), 1920];
 }
 function fitBox(a, W, H) { return a > W / H ? [W, W / a] : [H * a, H]; }  // 가로/세로 a 를 W×H 안에 맞춤
@@ -1592,7 +1612,7 @@ function card(m, inProject) {
   d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
   const mid = Math.floor(m.frames / 3);
   d.innerHTML = `<div class="pv"></div><div class="nm"></div>
-    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : m.kind === 'pending' ? 'Photos 원본 받는 중…' : m.image ? '사진' : '올린 영상'}</span><span>${m.image ? '' : tc(m.duration)}</span></div>
+    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : m.kind === 'black' ? '기본 · 길이 자유' : m.kind === 'pending' ? 'Photos 원본 받는 중…' : m.image ? '사진' : '올린 영상'}</span><span>${m.image ? '' : tc(m.duration)}</span></div>
     <button class="add" title="타임라인 끝에 추가">+</button>${inProject ? '<button class="del" title="이 프로젝트에서 빼기">×</button>' : ''}`;
   d.querySelector('.nm').textContent = m.name; d.title = m.name;
   const pvEl = d.querySelector('.pv');
@@ -1608,15 +1628,17 @@ function card(m, inProject) {
   return d;
 }
 function drawBin() {
-  const mine = pmedia.map(id => media[id]).filter(Boolean);
+  const mine = pmedia.map(id => media[id]).filter(m => m && m.kind !== 'black');
   const others = Object.values(media).filter(m => m.kind === 'shorts' && !pmedia.includes(m.id)).sort((a, b) => b.created - a.created);
-  const sig = JSON.stringify([mine.map(m => m.id), others.map(m => m.id)]);
+  const sig = JSON.stringify([mine.map(m => m.id), others.map(m => m.id), !!media[BLACK]]);
   if (sig === binSig) return;
   binSig = sig;
   const pend = mine.filter(m => m.kind === 'pending').length;
   $('mCount').textContent = `이 프로젝트 영상 ${mine.length}개` + (pend ? ` · Photos 원본 받는 중 ${pend}개 남음` : '');
   $('addAll').hidden = !mine.length;
-  $('media').innerHTML = mine.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">아직 담은 영상이 없어요. 위에 끌어다 놓거나, 아래 쇼츠 만들기 탭 영상의 + 를 누르세요.</div>';
+  $('media').innerHTML = '';
+  if (media[BLACK]) $('media').append(card(media[BLACK], false));  // 검정 화면: 늘 맨 앞
+  if (!mine.length) $('media').insertAdjacentHTML('beforeend', '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">아직 담은 영상이 없어요. 위에 끌어다 놓거나, 아래 쇼츠 만들기 탭 영상의 + 를 누르세요.</div>');
   mine.forEach(m => $('media').append(card(m, true)));
   $('jobs').innerHTML = others.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">더 가져올 쇼츠 영상이 없어요.</div>';
   others.forEach(m => $('jobs').append(card(m, false)));
@@ -1654,7 +1676,7 @@ function clearMsel() { msel = new Set(); manchor = null; drawMsel(); }
 function addMany(ids, at = clips.length) {  // 여러 영상을 순서대로 한 번에
   ids = ids.filter(id => media[id] && media[id].kind !== 'pending');
   if (!ids.length) return toast('Photos 원본을 받는 중인 영상은 아직 넣을 수 없어요');
-  const add = ids.filter(id => !pmedia.includes(id));
+  const add = ids.filter(id => !pmedia.includes(id) && id !== BLACK);
   if (add.length) setPmedia([...pmedia, ...add]);
   commit(() => {
     const cs = ids.map(id => ({ k: uid(), m: id, i: 0, o: media[id].image ? PHOTO_LEN : media[id].duration }));
@@ -1782,7 +1804,7 @@ tl.addEventListener('dragleave', e => { if (!tl.contains(e.relatedTarget)) { $('
 function addOverlay(ids, row, t) {  // 목록 영상들을 위 트랙 t 초부터 이어서
   ids = ids.filter(id => media[id] && media[id].kind !== 'pending');
   if (!ids.length) return;
-  const add = ids.filter(id => !pmedia.includes(id));
+  const add = ids.filter(id => !pmedia.includes(id) && id !== BLACK);
   if (add.length) setPmedia([...pmedia, ...add]);
   commit(() => {
     let at = snapT(t, 0, null), ti = row;
