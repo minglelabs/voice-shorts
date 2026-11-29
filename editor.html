@@ -371,7 +371,7 @@
     </div>
     <a class="btn2" id="expDl" hidden>다시 받기</a>
     <div class="sbox" id="txPanel" hidden>
-      <h4>텍스트</h4>
+      <h4 id="txHead">텍스트</h4>
       <textarea id="txText" rows="3" spellcheck="false" placeholder="화면에 보일 글자 (Enter = 줄바꿈)"></textarea>
       <label>크기 <input id="txSize" type="range" min="20" max="400"></label>
       <div class="chips" id="txColors">
@@ -1001,10 +1001,28 @@ $('texts').addEventListener('pointermove', e => {
 $('texts').addEventListener('pointerup', () => { if (tdrag) { tdrag = null; txEnd(); } });
 $('texts').addEventListener('dblclick', e => { if (e.target.closest('.tbox')) { $('txText').focus(); $('txText').select(); } });
 function selText() { const ks = [...sels]; return ks.length === 1 ? (findText(ks[0]) || {}).x : null; }
+function txTargets() {  // 패널이 바꿀 텍스트들: 하나 고르면 그것, 텍스트만 여러 개 고르면 전부
+  const ts = allTexts().filter(x => sels.has(x.k));
+  return ts.length && ts.length === sels.size ? ts : [];
+}
 function drawTxPanel() {
-  const x = selText();
-  $('txPanel').hidden = !x;
-  if (!x) return;
+  const ts = txTargets(), multi = ts.length > 1;
+  $('txPanel').hidden = !ts.length;
+  if (!ts.length) return;
+  $('txHead').textContent = multi ? `텍스트 ${ts.length}개 (한 번에 바꾸기)` : '텍스트';
+  $('txText').hidden = $('txTr').hidden = multi;
+  if (multi) {  // 공통인 것만 켜진 것으로 표시
+    ts.forEach(x => { x.tl = x.tl || []; x.tr = x.tr || {}; });
+    if (!txSnap) $('txSize').value = Math.round(ts[0].size * 100);
+    $('txBox').checked = ts.every(x => x.box);
+    document.querySelectorAll('#txLangs .chip').forEach(b => b.classList.toggle('on', ts.every(x => x.tl.includes(b.dataset.l))));
+    document.querySelectorAll('#txColors .chip').forEach(b => b.classList.toggle('on', ts.every(x => x.color === b.dataset.c)));
+    $('txTrBtn').hidden = !ts.some(x => x.tl.length);
+    $('txTrBtn').textContent = '전부 다시 번역';
+    return drawTrSt();
+  }
+  $('txTrBtn').textContent = '다시 번역';
+  const x = ts[0];
   if (document.activeElement !== $('txText')) $('txText').value = x.text;
   if (!txSnap) $('txSize').value = Math.round(x.size * 100);
   $('txBox').checked = x.box;
@@ -1037,6 +1055,13 @@ function trSoon(x) {
   trTimers.set(x.k, setTimeout(() => translateText(x.k), 1200));
 }
 function drawTrSt() {
+  const ts = txTargets();
+  if (ts.length > 1) {  // 여러 개: 진행·실패 개수만
+    const busy = ts.filter(x => trBusy.has(x.k)).length, bad = ts.filter(x => !trBusy.has(x.k) && trErr.get(x.k)).length;
+    $('txTrSt').className = 'muted' + (bad ? ' err' : '');
+    $('txTrSt').textContent = busy ? `${busy}개 번역 중…` : bad ? `${bad}개 번역 실패` : '';
+    return;
+  }
   const x = selText();
   $('txTrSt').className = 'muted' + (x && trErr.get(x.k) ? ' err' : '');
   $('txTrSt').textContent = !x ? '' : trBusy.has(x.k) ? (setInfo.translator === 'local' ? '번역 중… (로컬 모델이 꺼져 있으면 1~2분)' : '번역 중… 다른 작업 해도 돼요')
@@ -1062,22 +1087,26 @@ async function translateText(k) {  // 원문을 고른 언어들로 번역해 �
   } catch (e) { if (trBusy.get(k) === seq) trErr.set(k, e.message || ''); }
   finally { if (trBusy.get(k) === seq) trBusy.delete(k); renderTexts(); drawTrSt(); }
 }
-$('txTrBtn').onclick = () => { const x = selText(); if (x) translateText(x.k); };
+$('txTrBtn').onclick = () => txTargets().forEach(x => translateText(x.k));
 document.querySelectorAll('#txLangs .chip').forEach(b => b.onclick = () => {
-  const x = selText(); if (!x) return;
-  const l = b.dataset.l, on = (x.tl || []).includes(l);
-  if (!on && x.tl.length >= 2) return toast('번역은 2개까지 붙일 수 있어요');
-  txLive(() => { x.tl = on ? x.tl.filter(v => v !== l) : [...x.tl, l]; });
+  const ts = txTargets(); if (!ts.length) return;
+  ts.forEach(x => { x.tl = x.tl || []; x.tr = x.tr || {}; });
+  const l = b.dataset.l, on = ts.every(x => x.tl.includes(l));  // 모두 켜져 있으면 끄고, 아니면 다 켬
+  const full = ts.filter(x => !on && !x.tl.includes(l) && x.tl.length >= 2);
+  if (full.length === ts.length) return toast('번역은 2개까지 붙일 수 있어요');
+  txLive(() => ts.forEach(x => { if (on) x.tl = x.tl.filter(v => v !== l); else if (!x.tl.includes(l) && x.tl.length < 2) x.tl = [...x.tl, l]; }));
   txEnd();
-  localStorage.setItem('vs-tx-langs', JSON.stringify(x.tl));  // 다음 텍스트도 같은 언어로
-  if (!on && !x.tr[l]) translateText(x.k);
+  if (full.length) toast(`${full.length}개는 이미 번역이 2개라 그대로 뒀어요`);
+  localStorage.setItem('vs-tx-langs', JSON.stringify(ts[0].tl));  // 다음 텍스트도 같은 언어로
+  if (!on) ts.forEach(x => { if (x.tl.includes(l) && !x.tr[l]) translateText(x.k); });
+  drawTxPanel();
 });
 $('txText').onchange = txEnd;
 $('txText').onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') $('txText').blur(); };
-$('txSize').oninput = () => { const x = selText(); if (x) txLive(() => { x.size = $('txSize').value / 100; }); };
+$('txSize').oninput = () => { const ts = txTargets(); if (ts.length) txLive(() => ts.forEach(x => { x.size = $('txSize').value / 100; })); };
 $('txSize').onchange = txEnd;
-$('txBox').onchange = () => { const x = selText(); if (x) { txLive(() => { x.box = $('txBox').checked; }); txEnd(); } };
-document.querySelectorAll('#txColors .chip').forEach(b => b.onclick = () => { const x = selText(); if (x) { txLive(() => { x.color = b.dataset.c; }); txEnd(); } });
+$('txBox').onchange = () => { const ts = txTargets(); if (ts.length) { txLive(() => ts.forEach(x => { x.box = $('txBox').checked; })); txEnd(); } };
+document.querySelectorAll('#txColors .chip').forEach(b => b.onclick = () => { const ts = txTargets(); if (ts.length) { txLive(() => ts.forEach(x => { x.color = b.dataset.c; })); txEnd(); drawTxPanel(); } });
 new ResizeObserver(() => drawTexts()).observe($('screen'));
 
 const inMain = () => clips.length && (T < mainLen() - 1e-6 || mainLen() >= total() - 1e-6);
