@@ -413,16 +413,12 @@ class Clip(BaseModel):
     o: float  # 원본에서 끝(초)
     s: float = 1.0  # 속도 (0.1~10배)
     c: Crop | None = None  # 크롭
+    t: float = 0.0  # 위 트랙 클립: 타임라인에서 시작 위치(초). 메인 트랙은 순서대로 이어 붙여서 안 씀
 
 
 class Project(BaseModel):
-    clips: list[Clip]
-    ratio: str = "auto"  # 화면 비율 (auto = 첫 클립 모양)
-    size: list[int] | None = None  # 내보낼 [가로, 세로]
-
-
-class Project(BaseModel):
-    clips: list[Clip]
+    clips: list[Clip]  # 메인 트랙 (순서대로 이어 붙임)
+    tracks: list[list[Clip]] = []  # 위 트랙들 (아래 → 위 순서, 위 트랙이 화면 위에 올라옴)
     ratio: str = "auto"  # 화면 비율 (auto = 첫 클립 모양)
     size: list[int] | None = None  # 내보낼 [가로, 세로]
 
@@ -613,8 +609,9 @@ def put_project(pid: str, req: Project):
     with _plock:
         p = _pload(pid)
         d = req.model_dump()
-        p.update(clips=d["clips"], ratio=d["ratio"], size=d["size"])
-        p["media"] += [m for m in dict.fromkeys(c["m"] for c in d["clips"]) if m not in p["media"]]
+        p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], ratio=d["ratio"], size=d["size"])
+        used = [c["m"] for c in d["clips"]] + [c["m"] for t in d["tracks"] for c in t]
+        p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"]]
         _psave(p)
     return {"ok": True, "media": p["media"]}
 
@@ -1104,14 +1101,47 @@ def _voice_chain(n, voice):
     return f"[{n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={voice.get('vol', 1.0):.3f},{shift}[nv]"
 
 
-def _export(st, clips, out, W, H, voice=None, mute=False, ass=None):
-    """클립들을 이어 붙여 W×H 30fps mp4 로 내보냄 (크롭 후 화면 비율이 다르면 검정 여백). 음성 트랙을 섞고 자막을 구움."""
+def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=()):
+    """메인 트랙을 이어 붙이고(크롭 후 화면 비율이 다르면 검정 여백), 위 트랙 클립들을 그 시각에 겹쳐 올린 W×H 30fps mp4.
+    소리는 모든 트랙 + 음성 트랙을 섞고, 자막을 구움. ovs: [(path, info, a, b, sp, crop, t0)] 아래 트랙부터."""
+    FPS = make_short.FPS
     args, chains, n = _clip_inputs(clips, W, H)
-    total = sum((b - a) / sp for _, _, a, b, sp, _ in clips)
-    graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(len(clips))) + \
-        f"concat=n={len(clips)}:v=1:a=1[v0][a0]"
-    graph += f";[v0]subtitles=filename={ass}[v]" if ass else ";[v0]null[v]"
-    graph += f";[a0]volume={0 if mute else 1}[a1]"
+    main = sum((b - a) / sp for _, _, a, b, sp, _ in clips)
+    total = max([main] + [t0 + (b - a) / sp for _, _, a, b, sp, _, t0 in ovs])
+    segs = len(clips)
+    if total - main > 0.01:  # 위 트랙이 메인보다 길면 검정 화면으로 메인을 늘림
+        pad = total - main
+        args += ["-f", "lavfi", "-t", f"{pad:.3f}", "-i", f"color=c=black:s={W}x{H}:r={FPS}",
+                 "-f", "lavfi", "-t", f"{pad:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        chains.append(f"[{n}:v]setsar=1,format=yuv420p[v{segs}];[{n + 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo[a{segs}]")
+        n += 2
+        segs += 1
+    graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(segs)) + f"concat=n={segs}:v=1:a=1[b0][a0]"
+    base, mix = "b0", []
+    for j, (path, info, a, b, sp, cr, t0) in enumerate(ovs):
+        if info["image"]:
+            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.3f}", "-i", str(path)]
+        else:
+            args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
+        vi, n = n, n + 1
+        crop = f"crop=iw*{cr.w:.5f}:ih*{cr.h:.5f}:iw*{cr.x:.5f}:ih*{cr.y:.5f}," if cr else ""
+        t1 = t0 + (b - a) / sp
+        graph += (f";[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},fps={FPS},{crop}"
+                  f"scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuva420p,"
+                  f"setpts=PTS+{t0:.3f}/TB[o{j}]"
+                  f";[{base}][o{j}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:enable='between(t,{t0:.3f},{t1:.3f})'[b{j + 1}]")
+        base = f"b{j + 1}"
+        if info["audio"]:
+            tempo = "," + ",".join(f"atempo={t:.6f}" for t in _atempo(sp)) if sp != 1 else ""
+            graph += (f";[{vi}:a:0]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                      f"adelay={int(t0 * 1000)}:all=1[oa{j}]")
+            mix.append(f"[oa{j}]")
+    graph += f";[{base}]format=yuv420p" + (f",subtitles=filename={ass}" if ass else "") + "[v]"
+    clip_audio = "[a0]"
+    if mix:
+        graph += f";[a0]{''.join(mix)}amix=inputs={1 + len(mix)}:duration=first:normalize=0[am]"
+        clip_audio = "[am]"
+    graph += f";{clip_audio}volume={0 if mute else 1}[a1]"
     if voice:
         args += ["-i", str(VOICES / voice["file"])]
         graph += ";" + _voice_chain(n, voice) + ";[a1][nv]amix=inputs=2:duration=first:normalize=0[a]"
@@ -1125,9 +1155,9 @@ def _export(st, clips, out, W, H, voice=None, mute=False, ass=None):
         st.update(status="error", error=str(e)[:300])
 
 
-def _clip_list(p):
+def _clip_list(p, src=None):
     clips = []
-    for c in p.clips:
+    for c in (p.clips if src is None else src):
         path, _, _, _ = _media(c.m)
         info = _media_item(c.m)
         a, b = max(c.i, 0), min(c.o, info["duration"])
@@ -1136,7 +1166,7 @@ def _clip_list(p):
             if cr:
                 x, y = min(max(cr.x, 0), 0.95), min(max(cr.y, 0), 0.95)
                 cr = Crop(x=x, y=y, w=min(max(cr.w, 0.02), 1 - x), h=min(max(cr.h, 0.02), 1 - y))
-            clips.append((path, info, a, b, min(max(c.s, 0.1), 10), cr))
+            clips.append((path, info, a, b, min(max(c.s, 0.1), 10), cr) + ((max(c.t, 0.0),) if src is not None else ()))
     return clips
 
 
@@ -1152,7 +1182,8 @@ def start_export(pid: str, p: Project):
     if st["status"] == "running":
         raise HTTPException(409, "이미 내보내는 중이에요")
     clips = _clip_list(p)
-    if not clips:
+    ovs = [o for t in p.tracks for o in sorted(_clip_list(p, t), key=lambda o: o[6])]
+    if not clips and not ovs:
         raise HTTPException(400, "타임라인이 비어 있어요")
     safe = "".join(ch for ch in saved["name"] if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "edit"
     out = EXPORTS / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
@@ -1163,7 +1194,7 @@ def start_export(pid: str, p: Project):
         ass = CACHE / f"subs_{pid}.ass"
         _write_ass(subs, W, H, ass)
     st.update(status="running", progress=0.0, url=None, error=None)
-    threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass),
+    threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass, ovs),
                      daemon=True).start()
     return {"ok": True}
 
