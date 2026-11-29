@@ -383,15 +383,25 @@ def get_project():
     return json.loads(PROJECT.read_text(encoding="utf-8")) if PROJECT.exists() else {"clips": []}
 
 
+class Crop(BaseModel):  # 원본 화면 대비 0~1
+    x: float
+    y: float
+    w: float
+    h: float
+
+
 class Clip(BaseModel):
     m: str  # 영상 id
     i: float  # 원본에서 시작(초)
     o: float  # 원본에서 끝(초)
     s: float = 1.0  # 속도 (0.1~10배)
+    c: Crop | None = None  # 크롭
 
 
 class Project(BaseModel):
     clips: list[Clip]
+    ratio: str = "auto"  # 화면 비율 (auto = 첫 클립 모양)
+    size: list[int] | None = None  # 내보낼 [가로, 세로]
 
 
 @app.put("/api/editor/project")
@@ -417,11 +427,11 @@ def _atempo(sp):
     return parts + [sp]
 
 
-def _export(clips, out):
-    """클립들을 이어 붙여 1080x1920 30fps mp4 로 내보냄 (가로 영상은 위아래 검정 여백)."""
-    W, H, FPS = make_short.W, make_short.H, make_short.FPS
+def _export(clips, out, W, H):
+    """클립들을 이어 붙여 W×H 30fps mp4 로 내보냄 (크롭 후 화면 비율이 다르면 검정 여백)."""
+    FPS = make_short.FPS
     args, chains, n = [], [], 0
-    for k, (path, info, a, b, sp) in enumerate(clips):
+    for k, (path, info, a, b, sp, cr) in enumerate(clips):
         args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
         vi = n
         n += 1
@@ -433,10 +443,11 @@ def _export(clips, out):
         tempo = ""
         if info["audio"] and sp != 1:
             tempo = "," + ",".join(f"atempo={t:.6f}" for t in _atempo(sp))
-        chains.append(f"[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
+        crop = f"crop=iw*{cr.w:.5f}:ih*{cr.h:.5f}:iw*{cr.x:.5f}:ih*{cr.y:.5f}," if cr else ""
+        chains.append(f"[{vi}:v:0]setpts=(PTS-STARTPTS)/{sp:.6f},{crop}scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
                       f"setsar=1,fps={FPS},format=yuv420p[v{k}];"
                       f"[{ai}]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{k}]")
-    total = sum((b - a) / sp for _, _, a, b, sp in clips)
+    total = sum((b - a) / sp for _, _, a, b, sp, _ in clips)
     graph = ";".join(chains) + ";" + "".join(f"[v{k}][a{k}]" for k in range(len(clips))) + \
         f"concat=n={len(clips)}:v=1:a=1[v][a]"
     try:
@@ -457,12 +468,18 @@ def start_export(p: Project):
         info = _probe(path)
         a, b = max(c.i, 0), min(c.o, info["duration"])
         if b - a > 0.03:
-            clips.append((path, info, a, b, min(max(c.s, 0.1), 10)))
+            cr = c.c
+            if cr:
+                x, y = min(max(cr.x, 0), 0.95), min(max(cr.y, 0), 0.95)
+                cr = Crop(x=x, y=y, w=min(max(cr.w, 0.02), 1 - x), h=min(max(cr.h, 0.02), 1 - y))
+            clips.append((path, info, a, b, min(max(c.s, 0.1), 10), cr))
     if not clips:
         raise HTTPException(400, "타임라인이 비어 있어요")
     out = EXPORTS / time.strftime("edit_%Y%m%d_%H%M%S.mp4")
     export.update(status="running", progress=0.0, url=None, error=None)
-    threading.Thread(target=_export, args=(clips, out), daemon=True).start()
+    W, H = p.size if p.size and len(p.size) == 2 else (make_short.W, make_short.H)
+    W, H = (min(max(int(v) // 2 * 2, 16), 3840) for v in (W, H))
+    threading.Thread(target=_export, args=(clips, out, W, H), daemon=True).start()
     return {"ok": True}
 
 
