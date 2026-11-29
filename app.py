@@ -276,6 +276,35 @@ def delete_job(job_id: str):
 # ---------- 편집기 ----------
 _probes = {}  # (경로, 수정 시각) -> probe 결과
 STRIP_H = 72  # 썸네일 띠 한 칸 높이(px)
+PHOTO_MAX = 600.0  # 사진 클립은 최대 이 길이(초)까지 늘릴 수 있음
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp", ".tif", ".tiff"}
+
+
+def _normalize_image(path):
+    """사진을 회전(EXIF) 반영한 JPEG 로 바꿈. 사진이 아니면 None."""
+    src = path
+    if path.suffix.lower() in (".heic", ".heif"):  # macOS sips 로 변환
+        src = path.with_suffix(".conv.jpg")
+        if subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(src)], capture_output=True).returncode:
+            return None
+    try:
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(src))
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, "#000")
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        out = path.parent / "photo.jpg"
+        im.convert("RGB").save(out, "JPEG", quality=92)
+    except Exception:
+        return None
+    finally:
+        if src != path:
+            src.unlink(missing_ok=True)
+    if out != path:
+        path.unlink(missing_ok=True)
+    return out
 
 
 def _probe(path):
@@ -292,15 +321,28 @@ def _media(mid):
         j = jobs[key]
         return j["dir"] / "short.mp4", j["version"], j["name"].rsplit(".", 1)[0], "shorts"
     if kind == "u" and (MEDIA / key / "meta.json").exists():
-        meta = json.loads((MEDIA / key / "meta.json").read_text(encoding="utf-8"))
-        return MEDIA / key / meta["file"], int(meta["created"]), meta["name"], "upload"
+        mf = MEDIA / key / "meta.json"
+        meta = json.loads(mf.read_text(encoding="utf-8"))
+        if "image" not in meta:  # 예전에 올린 파일: 사진이면 회전 반영 JPEG 로 바꿔 둠
+            path = MEDIA / key / meta["file"]
+            meta["image"] = bool(path.suffix.lower() in IMAGE_EXT or make_short.probe(path)["image"])
+            if meta["image"]:
+                out = _normalize_image(path)
+                if out:
+                    meta["file"], meta["created"] = out.name, time.time()
+            mf.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        return MEDIA / key / meta["file"], int(meta["created"]), meta["name"], "photo" if meta["image"] else "upload"
     raise HTTPException(404, "영상을 찾을 수 없음")
 
 
 def _media_item(mid):
     path, ver, name, kind = _media(mid)
-    info = _probe(path)
-    n = max(1, min(120, int(info["duration"] + 0.999)))
+    info = dict(_probe(path))
+    if kind == "photo":  # 사진: 원하는 만큼 늘릴 수 있는 정지 화면
+        info.update(duration=PHOTO_MAX, audio=False, image=True)
+    else:
+        info["image"] = False
+    n = 1 if kind == "photo" else max(1, min(120, int(info["duration"] + 0.999)))
     tile_w = max(2, round(STRIP_H * info["width"] / max(info["height"], 1) / 2) * 2)
     url = (f"/jobs/{mid[2:]}/short.mp4" if kind == "shorts" else f"/media/{mid[2:]}/{path.name}") + f"?v={ver}"
     return {"id": mid, "name": name, "kind": kind, "url": url, **info, "frames": n, "tile_w": tile_w,
@@ -337,6 +379,10 @@ def media_strip(mid: str):
     path, ver, _, _ = _media(mid)
     item = _media_item(mid)
     n, dur = item["frames"], item["duration"]
+    if item["image"]:
+        return _cached(mid, ver, "strip.jpg", lambda out: subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-vf", f"scale={item['tile_w']}:{STRIP_H}", "-frames:v", "1",
+             "-q:v", "4", str(out)], check=True))
     return _cached(mid, ver, "strip.jpg", lambda out: subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-vf",
          f"fps={n / dur:.6f},scale={item['tile_w']}:{STRIP_H},tile={n}x1", "-frames:v", "1", "-q:v", "4", str(out)],
@@ -515,14 +561,20 @@ def upload_media(pid: str, files: list[UploadFile]):
         path = d / ("source" + (Path(f.filename or "").suffix.lower() or ".mp4"))
         with path.open("wb") as fp:
             shutil.copyfileobj(f.file, fp)
+        image = path.suffix.lower() in IMAGE_EXT
         try:
+            if not image:
+                image = make_short.probe(path)["image"]
+            if image:
+                path = _normalize_image(path)
+                assert path
             info = make_short.probe(path)
-            assert info["width"] and info["duration"] > 0
+            assert info["width"] and (image or info["duration"] > 0)
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             skipped.append(f.filename)
             continue
-        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time()}
+        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time(), "image": image}
         (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         ids.append(f"u_{key}")
     with _plock:
@@ -927,7 +979,10 @@ def _clip_inputs(clips, W, H, video=True):
     FPS = make_short.FPS
     args, chains, n = [], [], 0
     for k, (path, info, a, b, sp, cr) in enumerate(clips):
-        args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
+        if info["image"]:  # 사진: 같은 장면을 (b-a) 초 동안
+            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.3f}", "-i", str(path)]
+        else:
+            args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path)]
         vi = n
         n += 1
         if info["audio"]:
@@ -978,7 +1033,7 @@ def _clip_list(p):
     clips = []
     for c in p.clips:
         path, _, _, _ = _media(c.m)
-        info = _probe(path)
+        info = _media_item(c.m)
         a, b = max(c.i, 0), min(c.o, info["duration"])
         if b - a > 0.03:
             cr = c.c
