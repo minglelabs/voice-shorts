@@ -88,9 +88,11 @@
   #inner { position:relative; height:100%; }
   #ruler { position:sticky; left:0; top:0; display:block; height:26px; margin-top:12px; cursor:text; }
   #track { position:absolute; left:0; right:0; top:56px; height:112px; }
-  .clip { position:absolute; top:0; height:100%; border-radius:6px; overflow:hidden; background:#1b1b1f; border:2px solid transparent;
+  .clip { position:absolute; top:0; height:100%; border-radius:6px; overflow:hidden; background:#1b1b1f;
           cursor:grab; }
-  .clip.sel { border-color:#fff; }
+  /* 클립 구분선: 얇은 흰 테두리 (선택하면 두껍게) */
+  .clip::after { content:""; position:absolute; inset:0; border:1px solid #fff; border-radius:6px; pointer-events:none; z-index:1; }
+  .clip.sel::after { border-width:2px; }
   .clip.drag { opacity:.75; z-index:5; cursor:grabbing; box-shadow:0 6px 20px #000a; }
   .clip .fr { position:absolute; left:0; right:0; top:0; height:72px; overflow:hidden; }
   .clip .fr i { position:absolute; top:0; height:72px; background-repeat:no-repeat; }
