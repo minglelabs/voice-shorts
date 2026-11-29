@@ -37,7 +37,12 @@
           color:var(--muted); font-size:13px; flex:none; }
   #drop b { display:block; color:var(--text); font-size:14px; }
   body.over #drop { border-color:#fff; background:#1d1d20; }
-  #media, #jobs { overflow:auto; padding:0 12px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; align-content:start; grid-auto-rows:max-content; }
+  .mi.on { border-color:var(--sel); box-shadow:0 0 0 1px var(--sel); }
+  .mi.on .add { opacity:1; }
+  #mbox { position:absolute; border:1px solid var(--sel); background:#7ee2a822; z-index:5; pointer-events:none; border-radius:3px; }
+  #mSel { color:var(--sel); }
+  #mSel button { color:var(--text); }
+  #media, #jobs { position:relative; overflow:auto; padding:0 12px 12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; align-content:start; grid-auto-rows:max-content; }
   .mi { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:grab; }
   .mi:hover { border-color:#55555c; }
   .mi .pv { aspect-ratio:9/12; background:#000 no-repeat center/cover; }
@@ -217,6 +222,7 @@
     <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>영상·사진 여러 개 한 번에 OK · 이 프로젝트에 담겨요</div>
     <input id="file" type="file" accept="video/*,image/*" multiple hidden>
     <div class="bh"><span id="mCount">이 프로젝트 영상</span><button id="addAll" title="담아 둔 영상을 전부 타임라인 끝에 추가">전부 넣기</button></div>
+    <div class="bh" id="mSel" hidden><span id="mSelN"></span><span><button id="mSelAdd">타임라인에 넣기</button> · <button id="mSelDel">프로젝트에서 빼기</button> · <button id="mSelX">해제</button></span></div>
     <div id="media"></div>
     <div class="bh" style="border-top:1px solid var(--line);padding-top:10px"><span>쇼츠 만들기 탭 영상</span><button id="jobsTg">펼치기</button></div>
     <div id="jobs" hidden></div>
@@ -954,18 +960,18 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); playing ? stop() : play(); }
   else if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.code === 'KeyB') { e.preventDefault(); split(); }
-  else if (mod && e.code === 'KeyA') { e.preventDefault(); selectAll(); }
+  else if (mod && e.code === 'KeyA') { e.preventDefault(); area === 'bin' ? selectAllMedia() : selectAll(); }
   else if (mod) return;
   else if (e.code === 'KeyS') split();
   else if (e.code === 'KeyQ') deleteLeft();
   else if (e.code === 'KeyW') deleteRight();
-  else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSel(); }
+  else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); area === 'bin' && msel.size ? detachMedia(selMedia()) : deleteSel(); }
   else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
     e.preventDefault(); stop();
     seek(T + (e.code === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : FRAME));
     follow();
   }
-  else if (e.code === 'Escape') { setSel(null); render(); drawSpeed(); }
+  else if (e.code === 'Escape') { setSel(null); render(); drawSpeed(); clearMsel(); }
   else if (e.code === 'Home') { stop(); seek(0); tl.scrollLeft = 0; }
   else if (e.code === 'End') { stop(); seek(total()); follow(); }
 });
@@ -1004,20 +1010,11 @@ function card(m, inProject) {
   pvEl.style.backgroundImage = `url(${m.strip})`;
   pvEl.style.backgroundSize = `${m.frames * 100}% 100%`;
   pvEl.style.backgroundPosition = `${m.frames > 1 ? mid / (m.frames - 1) * 100 : 0}% 0`;
-  d.querySelector('.add').onclick = () => addMedia(m.id);
+  d.querySelector('.add').onclick = e => { e.stopPropagation(); msel.has(m.id) && msel.size > 1 ? addMany(selMedia()) : addMedia(m.id); };
+  d.onclick = e => mediaClick(m.id, e);
   if (m.kind === 'pending') { d.draggable = false; d.style.opacity = .5; d.querySelector('.add').remove(); }
   const del = d.querySelector('.del');
-  if (del) del.onclick = async () => {
-    const n = clips.filter(c => c.m === m.id).length;
-    if (!confirm(`'${m.name}'을(를) 이 프로젝트에서 뺄까요?` + (n ? `\n타임라인에서 쓰던 클립 ${n}개도 빠집니다.` : '')
-      + (m.kind === 'upload' ? '\n(다른 프로젝트에서 안 쓰는 올린 영상은 파일도 지워져요)' : ''))) return;
-    clearTimeout(saveTimer);
-    if (n) commit(() => { clips = clips.filter(c => c.m !== m.id); if (!clips.some(c => sels.has(c.k))) setSel(null); else sels = new Set(clips.filter(c => sels.has(c.k)).map(c => c.k)); });
-    const r = await fetch(`/api/projects/${PID}/media/${m.id}`, { method: 'DELETE' }).then(r => r.json());
-    undoStack = undoStack.filter(sn => !sn.includes(`"${m.id}"`)); redoStack = [];
-    setPmedia(r.media);
-    mediaSig = ''; await loadMedia();
-  };
+  if (del) del.onclick = e => { e.stopPropagation(); detachMedia(msel.has(m.id) && msel.size > 1 ? selMedia() : [m.id]); };
   d.ondragstart = e => { e.dataTransfer.setData('text/x-media', m.id); e.dataTransfer.effectAllowed = 'copy'; };
   return d;
 }
@@ -1034,6 +1031,105 @@ function drawBin() {
   mine.forEach(m => $('media').append(card(m, true)));
   $('jobs').innerHTML = others.length ? '' : '<div style="grid-column:1/-1;color:#555;font-size:13px;padding:4px 2px">더 가져올 쇼츠 영상이 없어요.</div>';
   others.forEach(m => $('jobs').append(card(m, false)));
+  drawMsel();
+}
+
+// ---------- 왼쪽 목록 여러 개 선택 ----------
+let msel = new Set(), manchor = null;  // 고른 영상 id 들, ⇧ 범위 선택 기준
+let area = 'tl';  // 마지막으로 누른 곳: 'bin'(왼쪽 목록) | 'tl'(타임라인) → ⌘A·Delete 대상
+const cardIds = grid => [...grid.querySelectorAll('.mi')].map(d => d.dataset.id);
+const gridOf = id => [$('media'), $('jobs')].find(g => g.querySelector(`.mi[data-id="${id}"]`));
+function selMedia() {  // 화면 순서대로
+  return [...cardIds($('media')), ...cardIds($('jobs'))].filter(id => msel.has(id));
+}
+function drawMsel() {
+  document.querySelectorAll('.bin .mi').forEach(d => d.classList.toggle('on', msel.has(d.dataset.id)));
+  $('mSel').hidden = msel.size < 2;
+  $('mSelN').textContent = `${msel.size}개 선택`;
+  $('mSelDel').hidden = !selMedia().some(id => pmedia.includes(id));
+}
+function mediaClick(id, e) {
+  area = 'bin';
+  if (e.metaKey || e.ctrlKey) { msel.has(id) ? msel.delete(id) : msel.add(id); manchor = id; }
+  else if (e.shiftKey && manchor && gridOf(manchor) === gridOf(id)) {
+    const ids = cardIds(gridOf(id)), a = ids.indexOf(manchor), b = ids.indexOf(id);
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) msel.add(ids[i]);
+  } else { msel = new Set([id]); manchor = id; }
+  drawMsel();
+}
+function selectAllMedia() {
+  const ids = cardIds($('media'));
+  msel = new Set(ids.length ? ids : cardIds($('jobs'))); manchor = null; drawMsel();
+}
+function clearMsel() { msel = new Set(); manchor = null; drawMsel(); }
+function addMany(ids, at = clips.length) {  // 여러 영상을 순서대로 한 번에
+  ids = ids.filter(id => media[id] && media[id].kind !== 'pending');
+  if (!ids.length) return toast('Photos 원본을 받는 중인 영상은 아직 넣을 수 없어요');
+  const add = ids.filter(id => !pmedia.includes(id));
+  if (add.length) setPmedia([...pmedia, ...add]);
+  commit(() => {
+    const cs = ids.map(id => ({ k: uid(), m: id, i: 0, o: media[id].image ? PHOTO_LEN : media[id].duration }));
+    clips.splice(at, 0, ...cs);
+    sels = new Set(cs.map(c => c.k)); sel = cs[cs.length - 1].k;
+    T = startOf(at);
+  });
+  fit();
+  toast(`${ids.length}개를 타임라인에 넣었어요`);
+}
+async function detachMedia(ids) {  // 프로젝트에서 빼기 (쓰던 클립도 빠짐)
+  ids = ids.filter(id => pmedia.includes(id));
+  if (!ids.length) return;
+  const set = new Set(ids), n = clips.filter(c => set.has(c.m)).length;
+  const what = ids.length === 1 ? `'${media[ids[0]].name}'을(를)` : `영상 ${ids.length}개를`;
+  if (!confirm(`${what} 이 프로젝트에서 뺄까요?` + (n ? `\n타임라인에서 쓰던 클립 ${n}개도 빠집니다.` : '')
+    + (ids.some(id => media[id].kind !== 'shorts') ? '\n(다른 프로젝트에서 안 쓰는 올린 영상은 파일도 지워져요)' : ''))) return;
+  clearTimeout(saveTimer);
+  if (n) commit(() => { clips = clips.filter(c => !set.has(c.m)); sels = new Set(clips.filter(c => sels.has(c.k)).map(c => c.k)); if (!sels.has(sel)) sel = null; });
+  let r;
+  for (const id of ids) r = await fetch(`/api/projects/${PID}/media/${id}`, { method: 'DELETE' }).then(r => r.json());
+  undoStack = undoStack.filter(sn => !ids.some(id => sn.includes(`"${id}"`))); redoStack = [];
+  ids.forEach(id => msel.delete(id));
+  setPmedia(r.media);
+  mediaSig = ''; await loadMedia();
+  if (ids.length > 1) toast(`${ids.length}개를 뺐어요`);
+}
+$('mSelAdd').onclick = () => addMany(selMedia());
+$('mSelDel').onclick = () => detachMedia(selMedia());
+$('mSelX').onclick = clearMsel;
+document.querySelector('.bin').addEventListener('pointerdown', () => { area = 'bin'; }, true);
+$('tl').addEventListener('pointerdown', () => { area = 'tl'; }, true);
+$('stage').addEventListener('pointerdown', () => { area = 'tl'; }, true);
+// 목록 빈 곳에서 끌면 범위 선택
+for (const grid of [$('media'), $('jobs')]) {
+  grid.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target !== grid) return;
+    const r0 = grid.getBoundingClientRect();
+    const d = { x: e.clientX - r0.left, y: e.clientY - r0.top + grid.scrollTop, add: e.shiftKey || e.metaKey || e.ctrlKey,
+                base: new Set(msel), moved: false };
+    let box = $('mbox');
+    if (!box) { box = document.createElement('div'); box.id = 'mbox'; }
+    grid.append(box); box.hidden = true;
+    const move = ev => {
+      const r = grid.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top + grid.scrollTop;
+      if (!d.moved && Math.hypot(x - d.x, y - d.y) < 4) return;
+      d.moved = true;
+      const x1 = Math.min(x, d.x), x2 = Math.max(x, d.x), y1 = Math.min(y, d.y), y2 = Math.max(y, d.y);
+      Object.assign(box.style, { left: x1 + 'px', top: y1 + 'px', width: x2 - x1 + 'px', height: y2 - y1 + 'px' }); box.hidden = false;
+      msel = new Set(d.add ? d.base : []);
+      grid.querySelectorAll('.mi').forEach(c => {
+        const cx1 = c.offsetLeft, cy1 = c.offsetTop, cx2 = cx1 + c.offsetWidth, cy2 = cy1 + c.offsetHeight;
+        if (cx1 < x2 && cx2 > x1 && cy1 < y2 && cy2 > y1) msel.add(c.dataset.id);
+      });
+      drawMsel();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      box.hidden = true;
+      if (!d.moved && !d.add) clearMsel();
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
 }
 $('jobsTg').onclick = () => { $('jobs').hidden = !$('jobs').hidden; $('jobsTg').textContent = $('jobs').hidden ? '펼치기' : '접기'; };
 $('addAll').onclick = () => {
@@ -1072,7 +1168,10 @@ document.addEventListener('drop', e => {
   e.preventDefault();
   dragDepth = 0; document.body.classList.remove('over'); $('ins').hidden = true;
   const mid = e.dataTransfer.getData('text/x-media');
-  if (mid) { if (tl.contains(e.target)) addMedia(mid, insertIndex(xAt(e))); return; }
+  if (mid) {
+    if (tl.contains(e.target)) { if (msel.has(mid) && msel.size > 1) addMany(selMedia(), insertIndex(xAt(e))); else addMedia(mid, insertIndex(xAt(e))); }
+    return;
+  }
   const fs = [...e.dataTransfer.files];
   if (!fs.length) return;
   if (!$('tabSubs').hidden || (fs.length === 1 && fs[0].type.startsWith('audio/'))) return uploadVoice(fs[0]);
