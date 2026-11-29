@@ -331,6 +331,8 @@ def _media(mid):
                 if out:
                     meta["file"], meta["created"] = out.name, time.time()
             mf.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        if meta.get("pending"):
+            return MEDIA / key / meta["file"], int(meta["created"]), meta["name"], "pending"
         return MEDIA / key / meta["file"], int(meta["created"]), meta["name"], "photo" if meta["image"] else "upload"
     raise HTTPException(404, "영상을 찾을 수 없음")
 
@@ -338,11 +340,11 @@ def _media(mid):
 def _media_item(mid):
     path, ver, name, kind = _media(mid)
     info = dict(_probe(path))
-    if kind == "photo":  # 사진: 원하는 만큼 늘릴 수 있는 정지 화면
+    if kind in ("photo", "pending"):  # 사진: 원하는 만큼 늘릴 수 있는 정지 화면
         info.update(duration=PHOTO_MAX, audio=False, image=True)
     else:
         info["image"] = False
-    n = 1 if kind == "photo" else max(1, min(120, int(info["duration"] + 0.999)))
+    n = 1 if kind in ("photo", "pending") else max(1, min(120, int(info["duration"] + 0.999)))
     tile_w = max(2, round(STRIP_H * info["width"] / max(info["height"], 1) / 2) * 2)
     url = (f"/jobs/{mid[2:]}/short.mp4" if kind == "shorts" else f"/media/{mid[2:]}/{path.name}") + f"?v={ver}"
     return {"id": mid, "name": name, "kind": kind, "url": url, **info, "frames": n, "tile_w": tile_w,
@@ -497,6 +499,94 @@ def _migrate():
 _migrate()
 
 
+# ---------- Apple Photos 원본 가져오기 ----------
+# Photos 앱에서 브라우저로 끌어다 놓으면 원본 대신 "<보관함 id>_4_5005_c.jpeg" 같은 미리보기 이미지만 넘어옴.
+# 같은 Mac 의 Photos 보관함에서 그 id 로 원본(영상/사진)을 내보내 바꿔 끼움.
+PHOTOS_RE = re.compile(r"^([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})_\d+_\d+_[a-z]$")
+VIDEO_EXT = {".mov", ".mp4", ".m4v", ".avi", ".mkv", ".3gp"}
+_photos_q = queue.Queue()
+
+
+def _photos_export(pid_uuid, out_dir):
+    script = f'''tell application "Photos"
+    set m to media item id "{pid_uuid}/L0/001"
+    export {{m}} to (POSIX file "{out_dir}") with using originals
+end tell'''
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=1800)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[:200] or "Photos 내보내기 실패")
+    files = [f for f in out_dir.iterdir() if f.is_file()]
+    vids = [f for f in files if f.suffix.lower() in VIDEO_EXT]
+    if not (vids or files):
+        raise RuntimeError("Photos 에서 파일을 못 받음")
+    return max(vids or files, key=lambda f: f.stat().st_size)
+
+
+def _photos_fetch(key):
+    d = MEDIA / key
+    mf = d / "meta.json"
+    if not mf.exists():
+        return
+    meta = json.loads(mf.read_text(encoding="utf-8"))
+    tmp = d / "orig"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    old = d / meta["file"]
+    try:
+        f = _photos_export(meta["photos"], tmp)
+        path = d / ("original" + f.suffix.lower())
+        f.replace(path)
+        image = f.suffix.lower() not in VIDEO_EXT
+        if image:
+            path = _normalize_image(path)
+            assert path, "사진을 열 수 없음"
+        info = make_short.probe(path)
+        assert info["width"]
+        if path != old:
+            old.unlink(missing_ok=True)
+        meta.update(file=path.name, image=image, name=f.stem, created=time.time(), pending=False)
+        duration = info["duration"]
+    except Exception as e:
+        meta.update(pending=False, photos_error=str(e)[:200])  # 못 가져오면 미리보기 사진으로 남김
+        image, duration = True, None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    mf.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    if not image:  # 사진 3초로 들어가 있던 클립은 영상 전체 길이로
+        mid = f"u_{key}"
+        with _plock:
+            for p in _pall():
+                ch = False
+                for c in p["clips"]:
+                    if c["m"] == mid and c["i"] == 0 and c["o"] <= 3.01:
+                        c["o"] = duration
+                        ch = True
+                if ch:
+                    _psave(p)
+
+
+def _photos_worker():
+    while True:
+        key = _photos_q.get()
+        try:
+            _photos_fetch(key)
+        except Exception:
+            pass
+
+
+threading.Thread(target=_photos_worker, daemon=True).start()
+for _d in sorted(MEDIA.iterdir(), key=lambda d: d.stat().st_mtime):  # 이미 올린 Photos 미리보기도 원본으로
+    _mf = _d / "meta.json"
+    if not _mf.exists():
+        continue
+    _m = json.loads(_mf.read_text(encoding="utf-8"))
+    _hit = PHOTOS_RE.match(_m.get("name", ""))
+    if _hit and _m.get("image", True) and "photos_error" not in _m and (_m.get("pending") or "photos" not in _m):
+        _m.update(pending=True, photos=_hit.group(1))
+        _mf.write_text(json.dumps(_m, ensure_ascii=False), encoding="utf-8")
+        _photos_q.put(_d.name)
+
+
 def _summary(p):
     return {"id": p["id"], "name": p["name"], "updated": p["updated"], "clips": len(p["clips"]), "media": len(p["media"]),
             "duration": round(sum((c["o"] - c["i"]) / (c.get("s") or 1) for c in p["clips"]), 2)}
@@ -574,8 +664,14 @@ def upload_media(pid: str, files: list[UploadFile]):
             shutil.rmtree(d, ignore_errors=True)
             skipped.append(f.filename)
             continue
-        meta = {"name": (f.filename or "영상").rsplit(".", 1)[0], "file": path.name, "created": time.time(), "image": image}
+        name = (f.filename or "영상").rsplit(".", 1)[0]
+        meta = {"name": name, "file": path.name, "created": time.time(), "image": image}
+        m = PHOTOS_RE.match(name)
+        if image and m:  # Photos 앱에서 끌어온 미리보기 이미지 → 원본을 보관함에서 꺼내 옴
+            meta.update(pending=True, photos=m.group(1))
         (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        if meta.get("pending"):
+            _photos_q.put(key)
         ids.append(f"u_{key}")
     with _plock:
         p = _pload(pid)
