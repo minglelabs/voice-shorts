@@ -30,7 +30,7 @@
   #jobs { max-height:40%; flex:none; border-top:1px solid var(--line); padding-top:10px; }
   #media { flex:1; min-height:80px; }
 
-  .top { flex:1; min-height:0; display:grid; grid-template-columns:280px 1fr 260px; }
+  .top { flex:1; min-height:0; display:grid; grid-template-columns:320px 1fr 260px; }
   /* 미디어 */
   .bin { border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   #drop { margin:12px; border:1.5px dashed var(--line); border-radius:10px; padding:14px; text-align:center; cursor:pointer;
@@ -118,7 +118,7 @@
   #spd1 { padding:4px 7px !important; }
 
   /* 타임라인 */
-  #tl { position:relative; height:214px; flex:none; overflow-x:auto; overflow-y:hidden; border-top:1px solid var(--line);
+  #tl { position:relative; height:244px; flex:none; overflow-x:auto; overflow-y:hidden; border-top:1px solid var(--line);
         background:#0e0e10; }
   #inner { position:relative; height:100%; }
   #ruler { position:sticky; left:0; top:0; display:block; height:26px; margin-top:12px; cursor:text; }
@@ -139,7 +139,7 @@
   .clip.sel .h { background:#fff; }
   .clip.sel .h::after { content:""; position:absolute; left:4px; top:50%; width:2px; height:18px; margin-top:-9px; background:#000; border-radius:1px; }
   #ins { position:absolute; top:52px; height:120px; width:3px; margin-left:-1px; background:var(--sel); border-radius:2px; z-index:6; }
-  #ph { position:absolute; top:12px; height:160px; width:2px; margin-left:-1px; background:#fff; z-index:8; pointer-events:none; }
+  #ph { position:absolute; top:12px; height:206px; width:2px; margin-left:-1px; background:#fff; z-index:8; pointer-events:none; }
   #ph::before { content:""; position:absolute; top:0; left:-6px; width:14px; height:14px; background:#fff;
                 clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); }
   #phHit { position:absolute; top:12px; height:26px; width:16px; margin-left:-8px; z-index:9; cursor:ew-resize; }
@@ -147,6 +147,53 @@
   #toast { position:fixed; left:50%; bottom:210px; transform:translateX(-50%); background:#26262b; color:#fff; padding:8px 14px;
            border-radius:8px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
   #toast.on { opacity:1; }
+  /* 왼쪽 탭 */
+  .btabs { display:flex; gap:4px; padding:12px 12px 0; flex:none; }
+  .btabs button { flex:1; background:none; border:1px solid var(--line); color:var(--muted); font:inherit; font-size:13px; padding:6px; border-radius:8px; cursor:pointer; }
+  .btabs button.on { background:#222226; color:#fff; border-color:#3a3a40; }
+  .pane { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #tabSubs { overflow:auto; padding:12px; gap:12px; }
+  .sbox { border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; flex:none; }
+  .sbox h4 { margin:0; font-size:13px; font-weight:600; }
+  .sbox label { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12.5px; }
+  .sbox input[type=number], .sbox select { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:3px 6px; font:inherit; font-size:12.5px; }
+  .sbox input[type=number] { width:70px; }
+  .sbox input[type=range] { flex:1; accent-color:#fff; }
+  .drop2 { border:1.5px dashed var(--line); border-radius:8px; padding:10px; text-align:center; color:var(--muted); cursor:pointer; font-size:12.5px; }
+  .drop2:hover, body.over #tabSubs .drop2 { border-color:#fff; }
+  .vrow { display:flex; align-items:center; gap:6px; }
+  .vrow b { flex:1; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vrow button, .sbtn { background:#1e1e22; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:5px 10px; font:inherit; font-size:12.5px; cursor:pointer; }
+  .vrow button:hover, .sbtn:hover { border-color:#55555c; }
+  .sbtn.go { background:#fff; color:#000; border-color:#fff; font-weight:600; }
+  .sbtn:disabled { opacity:.35; cursor:default; }
+  .muted { color:var(--muted); font-size:12px; }
+  .err { color:#ff6b6b; }
+  #cues { display:flex; flex-direction:column; gap:6px; }
+  .cue { border:1px solid var(--line); border-radius:8px; padding:6px 8px; display:flex; flex-direction:column; gap:3px; }
+  .cue.on { border-color:var(--sel); }
+  .cue .tm { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); cursor:pointer; font-variant-numeric:tabular-nums; }
+  .cue .tm button { background:none; border:0; color:#777; cursor:pointer; padding:0 2px; font-size:13px; }
+  .cue .tm button:hover { color:#ff6b6b; }
+  .cue input { background:transparent; border:0; border-bottom:1px solid transparent; color:var(--text); font:inherit; font-size:13px; padding:1px 0; width:100%; }
+  .cue input:focus { outline:none; border-bottom-color:#55555c; }
+  .cue input.tr { color:#b9b9c2; font-size:12px; }
+  .cue input::placeholder { color:#555; }
+  /* 미리보기 자막 */
+  #subov { position:absolute; inset:0; pointer-events:none; z-index:2; }
+  #subov .blk { position:absolute; left:0; right:0; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; }
+  #subov .ln { white-space:nowrap; color:#fff; font-weight:700; line-height:1.25; transform-origin:center;
+               paint-order:stroke fill; }
+  .ln[lang=ko], .ln[lang=en] { font-family:"Pretendard", "Apple SD Gothic Neo", sans-serif; }
+  .ln[lang=zh] { font-family:"Hiragino Sans GB", "PingFang SC", sans-serif; }
+  .ln[lang=ja] { font-family:"Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+  /* 타임라인 자막/음성 줄 */
+  #sublane { position:absolute; left:0; right:0; top:174px; height:24px; }
+  #sublane .sc { position:absolute; top:0; height:100%; background:#2b2a1a; border:1px solid #6d6630; border-radius:4px; color:#e9e2a6;
+                 font-size:11px; line-height:22px; padding:0 4px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; cursor:pointer; }
+  #sublane .sc.on { background:#4a4620; border-color:#e9e2a6; }
+  #vbar { position:absolute; top:202px; height:10px; border-radius:3px; background:#1f4a35; border:1px solid #3f8f66; }
+  #vbar::after { content:attr(data-name); position:absolute; left:4px; top:-2px; font-size:9.5px; color:#9fe0bd; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -163,12 +210,41 @@
 
 <div class="top">
   <section class="bin">
+    <div class="btabs"><button id="tbMedia" class="on">영상</button><button id="tbSubs">음성 · 자막</button></div>
+    <div class="pane" id="tabMedia">
     <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>여러 개 한 번에 OK · 이 프로젝트에 담겨요</div>
     <input id="file" type="file" accept="video/*" multiple hidden>
     <div class="bh"><span id="mCount">이 프로젝트 영상</span><button id="addAll" title="담아 둔 영상을 전부 타임라인 끝에 추가">전부 넣기</button></div>
     <div id="media"></div>
     <div class="bh" style="border-top:1px solid var(--line);padding-top:10px"><span>쇼츠 만들기 탭 영상</span><button id="jobsTg">펼치기</button></div>
     <div id="jobs" hidden></div>
+    </div>
+    <div class="pane" id="tabSubs" hidden>
+      <div class="sbox">
+        <h4>음성 (내레이션)</h4>
+        <div class="drop2" id="vDrop">음성 파일 끌어다 놓기 · 클릭해서 선택</div>
+        <input id="vFile" type="file" accept="audio/*,video/*" hidden>
+        <div id="vInfo" hidden style="display:flex;flex-direction:column;gap:8px">
+          <div class="vrow"><b id="vName"></b><span class="muted" id="vDur"></span><button id="vRep" title="다른 파일로 바꾸기">바꾸기</button><button id="vDel" title="음성 빼기">×</button></div>
+          <label>시작 위치 <input id="vOff" type="number" step="0.1"> 초 <button class="sbtn" id="vOffT" title="재생 위치에서 시작">재생 위치로</button></label>
+          <label>음성 볼륨 <input id="vVol" type="range" min="0" max="200" value="100"><span id="vVolN" class="muted">100%</span></label>
+        </div>
+        <label><input type="checkbox" id="mute"> 영상 원래 소리 끄기</label>
+      </div>
+      <div class="sbox">
+        <h4>자막</h4>
+        <label>말하는 언어 <select id="sSrc"><option value="ko">한국어</option><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option></select></label>
+        <div class="muted">번역해서 같이 보여줄 언어 (최대 2개, 고른 순서대로 아래 줄)</div>
+        <div class="chips" id="sLangs"><button class="chip" data-l="en">영어</button><button class="chip" data-l="zh">중국어</button><button class="chip" data-l="ja">일본어</button><button class="chip" data-l="ko">한국어</button></div>
+        <div style="display:flex;gap:6px"><button class="sbtn go" id="sMake" style="flex:1">자막 만들기</button><button class="sbtn" id="sTr" title="원문을 고친 뒤 번역만 다시">번역만 다시</button></div>
+        <div id="sBox" hidden><div class="bar"><i id="sBar"></i></div><div class="muted" id="sSt" style="margin-top:4px"></div></div>
+        <label><input type="checkbox" id="sOn" checked> 자막 보이기 · 내보내기에 넣기</label>
+        <label>위치 <input id="sY" type="range" min="5" max="95"></label>
+        <label>크기 <input id="sSize" type="range" min="40" max="250"></label>
+      </div>
+      <div class="muted" id="cueHead"></div>
+      <div id="cues"></div>
+    </div>
   </section>
 
   <section class="stage" id="stage">
@@ -176,6 +252,8 @@
       <div class="frame" id="frame"><video id="pv" playsinline preload="auto"></video></div>
       <div id="cropui" hidden><div id="crect"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i>
         <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div>
+      <div id="subov"></div>
+      <audio id="va" preload="auto"></audio>
       <div class="ph" id="emptyPv"><div>왼쪽 영상의 + 를 누르거나<br>타임라인으로 끌어다 놓으세요</div></div>
     </div>
     <div class="cropbar" id="cropbar" hidden>
@@ -251,6 +329,8 @@
   <div id="inner">
     <canvas id="ruler" height="26"></canvas>
     <div id="track"></div>
+    <div id="sublane"></div>
+    <div id="vbar" hidden></div>
     <div id="ins" hidden></div>
     <div id="ph"></div>
     <div id="phHit"></div>
@@ -402,6 +482,7 @@ function render() {
   $('del').disabled = !clips.some(c => c.k === sel);
   $('crop').disabled = !clips.length;
   document.querySelectorAll('#ratios .chip').forEach(b => b.classList.toggle('on', b.dataset.r === ratio));
+  drawLane();
   if (!$('exportBtn').dataset.busy) $('exportBtn').textContent = `내보내기 · 다운로드 (${canvasWH().join('×')} mp4)`;
   layoutPreview();
   drawSpeed();
@@ -448,6 +529,7 @@ function placePlayhead() {
   const x = PAD + T * pps;
   $('ph').style.left = x + 'px'; $('phHit').style.left = x + 'px';
   $('cur').textContent = tc(T);
+  drawSub();
 }
 function follow() {  // 재생 중 재생 위치가 화면 밖으로 나가면 따라감
   const x = PAD + T * pps - tl.scrollLeft;
@@ -490,9 +572,10 @@ async function play() {
   await show(cur, clips[cur].i + (T - startOf(cur)) * sp(clips[cur]));
   if (!playing) return;
   pv.play().catch(() => {});
+  syncVoice(true);
   requestAnimationFrame(tick);
 }
-function stop() { if (!playing) return; playing = false; pv.pause(); $('play').textContent = '▶'; }
+function stop() { if (!playing) return; playing = false; pv.pause(); va.pause(); $('play').textContent = '▶'; }
 async function tick() {
   if (!playing) return;
   if (!loading) {
@@ -512,7 +595,7 @@ async function tick() {
         pv.play().catch(() => {});
       }
     }
-    placePlayhead(); follow();
+    placePlayhead(); follow(); syncVoice();
   }
   requestAnimationFrame(tick);
 }
@@ -781,7 +864,7 @@ $('split').onclick = split; $('delL').onclick = deleteLeft; $('delR').onclick = 
 $('play').onclick = () => playing ? stop() : play();
 
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input[type=text], input[type=number], textarea')) return;
+  if (e.target.matches('input[type=text], input[type=number], input:not([type]), textarea, select')) return;
   if (crop) {  // 크롭 중: Enter 적용, Esc 취소
     if (e.key === 'Enter') { e.preventDefault(); applyCrop(); }
     else if (e.key === 'Escape') endCrop();
@@ -897,7 +980,10 @@ document.addEventListener('drop', e => {
   dragDepth = 0; document.body.classList.remove('over'); $('ins').hidden = true;
   const mid = e.dataTransfer.getData('text/x-media');
   if (mid) { if (tl.contains(e.target)) addMedia(mid, insertIndex(xAt(e))); return; }
-  if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
+  const fs = [...e.dataTransfer.files];
+  if (!fs.length) return;
+  if (!$('tabSubs').hidden || (fs.length === 1 && fs[0].type.startsWith('audio/'))) return uploadVoice(fs[0]);
+  upload(fs.filter(f => !f.type.startsWith('audio/')));
 });
 tl.addEventListener('dragleave', () => { $('ins').hidden = true; });
 
@@ -935,6 +1021,209 @@ function toast(msg, ms = 1800) {
   $('toast').textContent = msg; $('toast').classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
 }
+
+// ---------- 음성 · 자막 ----------
+const va = $('va');
+let voice = null, mute = false;
+let subs = { src: 'ko', langs: ['zh', 'en'], cues: [], on: true, y: 0.72, size: 1 };
+const LN = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
+function syncVoice(force) {  // 음성 트랙을 재생 위치에 맞춤
+  if (!voice) return;
+  const t = T - voice.offset;
+  if (!playing || t < 0 || t > voice.duration) { if (!va.paused) va.pause(); return; }
+  if (force || va.paused || Math.abs(va.currentTime - t) > 0.25) va.currentTime = t;
+  if (va.paused) va.play().catch(() => {});
+}
+function setVoice(r) {
+  voice = r.voice; mute = r.mute;
+  pv.muted = mute; $('mute').checked = mute;
+  if (voice) { if (va.dataset.src !== voice.url) { va.dataset.src = voice.url; va.src = voice.url; } va.volume = Math.min(voice.vol, 1); }
+  else { va.pause(); va.removeAttribute('src'); va.dataset.src = ''; }
+  $('vDrop').hidden = !!voice; $('vInfo').hidden = !voice;
+  if (voice) {
+    $('vName').textContent = voice.name; $('vDur').textContent = tc(voice.duration);
+    $('vOff').value = voice.offset; $('vVol').value = Math.round(voice.vol * 100); $('vVolN').textContent = Math.round(voice.vol * 100) + '%';
+  }
+  $('sMake').textContent = voice ? '음성으로 자막 만들기' : '타임라인 소리로 자막 만들기';
+  drawLane();
+}
+async function uploadVoice(file) {
+  stop();
+  toast('음성 올리는 중…', 60000);
+  const fd = new FormData(); fd.append('file', file);
+  const r = await fetch(`/api/projects/${PID}/voice`, { method: 'POST', body: fd });
+  if (!r.ok) return toast((await r.json()).detail || '올리기 실패');
+  setVoice(await r.json()); showTab('subs');
+  toast('음성을 넣었어요. "음성으로 자막 만들기"를 누르세요', 3000);
+}
+async function patchVoice(body) {
+  const r = await fetch(`/api/projects/${PID}/voice`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  setVoice(await r.json());
+}
+$('vDrop').onclick = $('vRep').onclick = () => $('vFile').click();
+$('vFile').onchange = e => { if (e.target.files[0]) uploadVoice(e.target.files[0]); e.target.value = ''; };
+$('vDel').onclick = async () => {
+  if (!confirm('음성을 뺄까요? (자막은 남아요)')) return;
+  stop(); setVoice(await fetch(`/api/projects/${PID}/voice`, { method: 'DELETE' }).then(r => r.json()));
+};
+$('vOff').onchange = () => patchVoice({ offset: +$('vOff').value || 0 });
+$('vOffT').onclick = () => patchVoice({ offset: +T.toFixed(2) });
+$('vVol').oninput = () => { $('vVolN').textContent = $('vVol').value + '%'; va.volume = Math.min($('vVol').value / 100, 1); };
+$('vVol').onchange = () => patchVoice({ vol: $('vVol').value / 100 });
+$('mute').onchange = () => patchVoice({ mute: $('mute').checked });
+
+// 자막 설정
+function drawLangs() {
+  $('sSrc').value = subs.src;
+  document.querySelectorAll('#sLangs .chip').forEach(b => {
+    b.hidden = b.dataset.l === subs.src;
+    const i = subs.langs.indexOf(b.dataset.l);
+    b.classList.toggle('on', i >= 0);
+    b.textContent = LN[b.dataset.l] + (i >= 0 ? ` ${i + 2}` : '');
+  });
+  $('sOn').checked = subs.on; $('sY').value = Math.round(subs.y * 100); $('sSize').value = Math.round(subs.size * 100);
+}
+$('sSrc').onchange = () => { subs.src = $('sSrc').value; subs.langs = subs.langs.filter(l => l !== subs.src); drawLangs(); saveSubs(); };
+document.querySelectorAll('#sLangs .chip').forEach(b => b.onclick = () => {
+  const l = b.dataset.l;
+  if (subs.langs.includes(l)) subs.langs = subs.langs.filter(x => x !== l);
+  else if (subs.langs.length >= 2) return toast('번역은 2개까지 고를 수 있어요');
+  else subs.langs = [...subs.langs, l];
+  drawLangs(); drawCues(); saveSubs();
+  if (subs.cues.length && subs.langs.some(x => subs.cues.every(c => !c.t[x]))) toast('"번역만 다시"를 누르면 새 언어로 번역해요', 2500);
+});
+$('sOn').onchange = () => { subs.on = $('sOn').checked; drawSub(); saveSubs(); };
+$('sY').oninput = () => { subs.y = $('sY').value / 100; drawSub(); };
+$('sSize').oninput = () => { subs.size = $('sSize').value / 100; drawSub(); };
+$('sY').onchange = $('sSize').onchange = () => saveSubs();
+let subTimer;
+function saveSubs() {
+  clearTimeout(subTimer);
+  subTimer = setTimeout(() => fetch(`/api/projects/${PID}/subs`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subs) }), 400);
+}
+
+// 자막 만들기 / 번역
+function maxChars() {  // 한 줄 최대 글자 수: 화면이 넓을수록 길게
+  const [w, h] = canvasWH(), a = w / h;
+  return Math.round(a < 0.7 ? 16 : a < 1.2 ? 20 : 30);
+}
+async function startSubJob(kind) {
+  stop(); clearTimeout(subTimer);
+  if (kind === 'make' && subs.cues.length && !confirm('지금 자막을 지우고 새로 만들까요?')) return;
+  const body = { src: subs.src, langs: subs.langs, maxc: maxChars(), timeline: voice ? null : projectJSON() };
+  if (kind === 'translate') await fetch(`/api/projects/${PID}/subs`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subs) });
+  const r = await fetch(`/api/projects/${PID}/subs/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) return toast((await r.json()).detail || '실패');
+  pollSubs();
+}
+$('sMake').onclick = () => startSubJob('make');
+$('sTr').onclick = () => { if (!subs.langs.length) return toast('번역할 언어를 골라 주세요'); startSubJob('translate'); };
+let subWas = null;
+async function pollSubs() {
+  const s = await fetch(`/api/projects/${PID}/subs/status`).then(r => r.json()).catch(() => null);
+  if (!s) return setTimeout(pollSubs, 1000);
+  const busy = s.status === 'stt' || s.status === 'translate';
+  $('sBox').hidden = s.status === 'idle';
+  $('sMake').disabled = $('sTr').disabled = busy;
+  $('cues').style.pointerEvents = busy ? 'none' : ''; $('cues').style.opacity = busy ? .5 : 1;
+  $('sBar').style.width = (s.progress * 100).toFixed(1) + '%';
+  $('sSt').className = s.status === 'error' ? 'err' : 'muted';
+  $('sSt').textContent = s.status === 'stt' ? `음성 인식 중 ${Math.floor(s.progress * 100)}% (처음엔 모델을 불러와서 조금 걸려요)`
+    : s.status === 'translate' ? `${LN[s.lang] || ''} 번역 중 ${Math.floor(s.progress * 100)}%`
+    : s.status === 'done' ? '완료! 아래에서 글자를 고칠 수 있어요' : s.status === 'error' ? '오류: ' + s.error : '';
+  if (s.status !== subWas || busy) {  // 진행 중에도 인식 결과가 먼저 저장되므로 다시 읽음
+    const p = await fetch(`/api/projects/${PID}`).then(r => r.json());
+    if (p.subs && (busy || subWas !== null)) { subs = { ...subs, ...p.subs }; drawLangs(); drawCues(); drawLane(); drawSub(); }
+  }
+  subWas = s.status;
+  if (busy) setTimeout(pollSubs, 1000);
+}
+
+// 자막 목록
+let cueIdx = -1;
+function cueAt(t) { return subs.cues.findIndex(c => t >= c.s && t < c.e); }
+function drawCues() {
+  const order = [subs.src, ...subs.langs];
+  $('cueHead').textContent = subs.cues.length ? `자막 ${subs.cues.length}개 · 시간을 누르면 그 위치로` : '';
+  const box = $('cues');
+  box.innerHTML = '';
+  subs.cues.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.className = 'cue'; d.dataset.i = i;
+    d.innerHTML = `<div class="tm"><span>${tc(c.s)} – ${tc(c.e)}</span><button title="이 자막 지우기">×</button></div>`;
+    d.querySelector('.tm span').onclick = () => { stop(); seek(c.s + 0.01); follow(); };
+    d.querySelector('.tm button').onclick = () => { subs.cues.splice(i, 1); drawCues(); drawLane(); drawSub(); saveSubs(); };
+    order.forEach((l, j) => {
+      const inp = document.createElement('input');
+      inp.value = c.t[l] || ''; inp.lang = l; inp.placeholder = LN[l] + (j ? ' (번역 없음)' : '');
+      if (j) inp.className = 'tr';
+      inp.oninput = () => { c.t[l] = inp.value; drawSub(true); drawLane(); saveSubs(); };
+      inp.onkeydown = e => { if (e.key === 'Enter') inp.blur(); };
+      d.append(inp);
+    });
+    box.append(d);
+  });
+  cueIdx = -2; drawSub();
+}
+function drawLane() {
+  const lane = $('sublane');
+  lane.innerHTML = '';
+  subs.cues.forEach((c, i) => {
+    const e = document.createElement('div');
+    e.className = 'sc'; e.dataset.i = i;
+    e.style.left = PAD + c.s * pps + 'px'; e.style.width = Math.max((c.e - c.s) * pps - 1, 2) + 'px';
+    e.textContent = c.t[subs.src] || ''; e.title = Object.values(c.t).join('\n');
+    e.onpointerdown = ev => ev.stopPropagation();
+    e.onclick = () => { stop(); seek(c.s + 0.01); showTab('subs'); };
+    lane.append(e);
+  });
+  const vb = $('vbar');
+  vb.hidden = !voice;
+  if (voice) { vb.style.left = PAD + voice.offset * pps + 'px'; vb.style.width = voice.duration * pps + 'px'; vb.dataset.name = '음성 · ' + voice.name; }
+  cueIdx = -2; drawSub();
+}
+function drawSub(force) {  // 미리보기에 지금 자막 표시
+  const i = subs.on ? cueAt(T) : -1;
+  if (i === cueIdx && !force) return;
+  if (i !== cueIdx) {
+    document.querySelectorAll('#sublane .sc.on, #cues .cue.on').forEach(e => e.classList.remove('on'));
+    if (i >= 0) {
+      $('sublane').querySelector(`[data-i="${i}"]`)?.classList.add('on');
+      const ce = $('cues').querySelector(`[data-i="${i}"]`);
+      if (ce) { ce.classList.add('on'); if (playing && !$('tabSubs').hidden) ce.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+  cueIdx = i;
+  const ov = $('subov');
+  ov.innerHTML = '';
+  if (i < 0) return;
+  const c = subs.cues[i], [cw, ch] = canvasWH(), sc = $('screen').clientWidth / cw;
+  const base = Math.min(cw, ch) * 0.068 * subs.size * sc;
+  const blk = document.createElement('div');
+  blk.className = 'blk'; blk.style.top = subs.y * 100 + '%';
+  [subs.src, ...subs.langs].forEach((l, j) => {
+    const t = (c.t[l] || '').trim();
+    if (!t) return;
+    const e = document.createElement('div');
+    e.className = 'ln'; e.lang = l; e.textContent = t;
+    const fs = j ? base * 0.78 : base;
+    e.style.fontSize = fs + 'px';
+    e.style.webkitTextStroke = `${Math.max(2, fs * 0.16)}px #000`;
+    blk.append(e);
+  });
+  ov.append(blk);
+  const maxw = $('screen').clientWidth * 0.92;  // 넘치는 줄만 줄임 (내보내기와 같게)
+  blk.querySelectorAll('.ln').forEach(e => { if (e.scrollWidth > maxw) e.style.fontSize = parseFloat(e.style.fontSize) * maxw / e.scrollWidth + 'px'; });
+}
+new ResizeObserver(() => drawSub(true)).observe($('screen'));
+
+// 왼쪽 탭
+function showTab(t) {
+  $('tabMedia').hidden = t !== 'media'; $('tabSubs').hidden = t !== 'subs';
+  $('tbMedia').classList.toggle('on', t === 'media'); $('tbSubs').classList.toggle('on', t === 'subs');
+}
+$('tbMedia').onclick = () => showTab('media');
+$('tbSubs').onclick = () => showTab('subs');
 
 // ---------- 프로젝트 ----------
 let PID = null;
@@ -987,11 +1276,14 @@ $('pDel').onclick = async () => {
   setPmedia(p.media);
   clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
   ratio = p.ratio || 'auto';
+  subs = { ...subs, ...(p.subs || {}) };
+  setVoice({ voice: p.voice ? { ...p.voice, url: '/voices/' + p.voice.file } : null, mute: !!p.mute });
+  drawLangs(); drawCues();
   loaded = true;
   pps = fitPps();
   render(); seek(0);
   if (add && media[add] && !clips.length) { addMedia(add); fit(); toast('새 프로젝트를 만들었어요'); }
-  pollExport();
+  pollExport(); pollSubs();
   setInterval(() => loadMedia().catch(() => {}), 4000);  // 서버를 잠깐 껐다 켜도 조용히 다시 시도
 })();
 </script>

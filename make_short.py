@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 from faster_whisper import WhisperModel
@@ -58,6 +59,7 @@ PARTICLE = re.compile(r"(는|은|를|을|에|도|가|이|에서|으로|로)$")  
 
 # ---------- 음성 인식 ----------
 _models = {}
+_stt_lock = threading.Lock()  # 쇼츠 만들기 작업과 편집기 자막 만들기가 동시에 모델을 쓰지 않게
 
 
 def load_model(model_name=DEFAULT_MODEL):
@@ -67,11 +69,16 @@ def load_model(model_name=DEFAULT_MODEL):
     return _models[model_name]
 
 
-def transcribe(audio, model_name=DEFAULT_MODEL, on_progress=None):
+def transcribe(audio, model_name=DEFAULT_MODEL, on_progress=None, language="ko"):
     """faster-whisper 단어 타임스탬프. 반환: [{"w": 단어, "s": 시작초, "e": 끝초}]
     on_progress(0~1): 인식이 오디오의 어디까지 진행됐는지 (약 30초 단위로 갱신)"""
+    with _stt_lock:
+        return _transcribe(audio, model_name, on_progress, language)
+
+
+def _transcribe(audio, model_name, on_progress, language):
     segs, info = load_model(model_name).transcribe(
-        str(audio), language="ko", word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+        str(audio), language=language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
     words, prev = [], None
     for seg in segs:
         if on_progress:
