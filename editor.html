@@ -56,7 +56,7 @@
            padding:14px; overflow:hidden; }
   .screen { flex:none; background:#000; border-radius:10px; overflow:hidden; position:relative; outline:1px solid var(--line); }
   .frame { position:absolute; overflow:hidden; }
-  .frame video { position:absolute; display:block; object-fit:fill; }
+  .frame video, .frame img { position:absolute; display:block; object-fit:fill; }
   /* 크롭 */
   #cropui { position:absolute; inset:0; z-index:3; touch-action:none; }
   #crect { position:absolute; box-shadow:0 0 0 9999px #000a; outline:1px solid #fff; cursor:move; }
@@ -212,8 +212,8 @@
   <section class="bin">
     <div class="btabs"><button id="tbMedia" class="on">영상</button><button id="tbSubs">음성 · 자막</button></div>
     <div class="pane" id="tabMedia">
-    <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>여러 개 한 번에 OK · 이 프로젝트에 담겨요</div>
-    <input id="file" type="file" accept="video/*" multiple hidden>
+    <div id="drop"><b>영상 끌어다 놓기 · 클릭해서 선택</b>영상·사진 여러 개 한 번에 OK · 이 프로젝트에 담겨요</div>
+    <input id="file" type="file" accept="video/*,image/*" multiple hidden>
     <div class="bh"><span id="mCount">이 프로젝트 영상</span><button id="addAll" title="담아 둔 영상을 전부 타임라인 끝에 추가">전부 넣기</button></div>
     <div id="media"></div>
     <div class="bh" style="border-top:1px solid var(--line);padding-top:10px"><span>쇼츠 만들기 탭 영상</span><button id="jobsTg">펼치기</button></div>
@@ -249,7 +249,7 @@
 
   <section class="stage" id="stage">
     <div class="screen" id="screen">
-      <div class="frame" id="frame"><video id="pv" playsinline preload="auto"></video></div>
+      <div class="frame" id="frame"><video id="pv" playsinline preload="auto"></video><img id="pi" hidden alt=""></div>
       <div id="cropui" hidden><div id="crect"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i>
         <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div>
       <div id="subov"></div>
@@ -425,7 +425,7 @@ function addMedia(mid, at = clips.length) {
   const m = media[mid];
   if (!m) return;
   if (!pmedia.includes(mid)) setPmedia([...pmedia, mid]);  // 저장할 때 서버에도 담김
-  commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.duration }; clips.splice(at, 0, c); sel = c.k; T = startOf(at); });
+  commit(() => { const c = { k: uid(), m: mid, i: 0, o: m.image ? PHOTO_LEN : m.duration }; clips.splice(at, 0, c); sel = c.k; T = startOf(at); });
   if (clips.length === 1) fit();
 }
 
@@ -477,7 +477,7 @@ function render() {
   $('total').textContent = tc(total()); $('tot2').textContent = tc(total());
   placePlayhead();
   $('ph').hidden = $('phHit').hidden = !clips.length;
-  $('pv').hidden = !clips.length; $('emptyPv').hidden = !!clips.length;
+  $('frame').hidden = !clips.length; $('emptyPv').hidden = !!clips.length;
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('del').disabled = !clips.some(c => c.k === sel);
   $('crop').disabled = !clips.length;
@@ -540,15 +540,25 @@ function follow() {  // 재생 중 재생 위치가 화면 밖으로 나가면 �
 const pv = $('pv');
 function once(el, ev) { return new Promise(r => el.addEventListener(ev, r, { once: true })); }
 let shownK = -1;  // 지금 미리보기에 띄운 클립
+const pi = $('pi');
+const PHOTO_LEN = 3;  // 사진을 넣으면 기본 3초
+const isImg = k => !!(clips[k] && media[clips[k].m] && media[clips[k].m].image);
+let imgT0 = 0;  // 사진 클립 재생: 이 클립을 0초부터 봤다면 시작했을 시각(performance.now)
 async function show(k, local) {  // 클립 k 의 원본 local 초 화면 띄우기
   const m = media[clips[k].m];
   if (!m) return;
-  if (pv.dataset.src !== m.url) {
-    pv.dataset.src = m.url; pv.src = m.url;
-    loading = true; await once(pv, 'loadedmetadata'); loading = false;
+  if (m.image) {
+    pv.pause(); pv.hidden = true; pi.hidden = false;
+    if (pi.dataset.src !== m.url) { pi.dataset.src = m.url; pi.src = m.url; }
+  } else {
+    pi.hidden = true; pv.hidden = false;
+    if (pv.dataset.src !== m.url) {
+      pv.dataset.src = m.url; pv.src = m.url;
+      loading = true; await Promise.race([once(pv, 'loadedmetadata'), once(pv, 'error')]); loading = false;
+    }
+    pv.currentTime = local;
+    pv.playbackRate = sp(clips[k]);
   }
-  pv.currentTime = local;
-  pv.playbackRate = sp(clips[k]);
   if (shownK !== k) { shownK = k; layoutPreview(); }
 }
 let seekBusy = false, seekNext = null;
@@ -571,7 +581,7 @@ async function play() {
   cur = clipAt(T);
   await show(cur, clips[cur].i + (T - startOf(cur)) * sp(clips[cur]));
   if (!playing) return;
-  pv.play().catch(() => {});
+  if (isImg(cur)) imgT0 = performance.now() - (T - startOf(cur)) * 1000; else pv.play().catch(() => {});
   syncVoice(true);
   requestAnimationFrame(tick);
 }
@@ -581,14 +591,24 @@ async function tick() {
   if (!loading) {
     const c = clips[cur];
     if (!c) return stop();
-    const vt = pv.currentTime;
-    T = startOf(cur) + Math.max(vt - c.i, 0) / sp(c);
-    if (vt >= c.o - FRAME / 2 || pv.ended) {  // 다음 클립으로
+    let done, vt = null;
+    if (isImg(cur)) {
+      T = startOf(cur) + (performance.now() - imgT0) / 1000;
+      done = T >= startOf(cur) + len(c) - 1e-3;
+    } else {
+      vt = pv.currentTime;
+      T = startOf(cur) + Math.max(vt - c.i, 0) / sp(c);
+      done = vt >= c.o - FRAME / 2 || pv.ended;
+    }
+    if (done) {  // 다음 클립으로
       cur++;
       if (cur >= clips.length) { stop(); T = total(); placePlayhead(); return; }
       const n = clips[cur];
       T = startOf(cur);
-      if (!(n.m === c.m && Math.abs(n.i - vt) < 0.06 && sp(n) === sp(c))) {
+      if (isImg(cur)) {
+        await show(cur, n.i);
+        imgT0 = performance.now();
+      } else if (!(vt !== null && n.m === c.m && Math.abs(n.i - vt) < 0.06 && sp(n) === sp(c))) {
         pv.pause();
         await show(cur, n.i);
         if (!playing) return;
@@ -726,7 +746,7 @@ function layoutPreview() {
   const [fw, fh] = crop ? [sw, sh] : fitBox(cropAspect(c), sw, sh);  // 캔버스 안에 크롭 화면을 여백 두고 맞춤
   Object.assign(fr.style, { width: fw + 'px', height: fh + 'px', left: (sw - fw) / 2 + 'px', top: (sh - fh) / 2 + 'px' });
   const vw = fw / r.w, vh = fh / r.h;
-  Object.assign(pv.style, { width: vw + 'px', height: vh + 'px', left: -r.x * vw + 'px', top: -r.y * vh + 'px' });
+  for (const el of [pv, $('pi')]) Object.assign(el.style, { width: vw + 'px', height: vh + 'px', left: -r.x * vw + 'px', top: -r.y * vh + 'px' });
   if (crop) drawCrop();
 }
 document.querySelectorAll('#ratios .chip').forEach(b => b.onclick = () => {
@@ -908,7 +928,7 @@ function card(m, inProject) {
   d.className = 'mi'; d.draggable = true; d.dataset.id = m.id;
   const mid = Math.floor(m.frames / 3);
   d.innerHTML = `<div class="pv"></div><div class="nm"></div>
-    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : '올린 영상'}</span><span>${tc(m.duration)}</span></div>
+    <div class="meta"><span class="badge">${m.kind === 'shorts' ? '쇼츠' : m.image ? '사진' : '올린 영상'}</span><span>${m.image ? '' : tc(m.duration)}</span></div>
     <button class="add" title="타임라인 끝에 추가">+</button>${inProject ? '<button class="del" title="이 프로젝트에서 빼기">×</button>' : ''}`;
   d.querySelector('.nm').textContent = m.name; d.title = m.name;
   const pvEl = d.querySelector('.pv');
@@ -948,7 +968,7 @@ $('jobsTg').onclick = () => { $('jobs').hidden = !$('jobs').hidden; $('jobsTg').
 $('addAll').onclick = () => {
   const ids = pmedia.filter(id => media[id]);
   if (!ids.length) return;
-  commit(() => { for (const id of ids) clips.push({ k: uid(), m: id, i: 0, o: media[id].duration }); });
+  commit(() => { for (const id of ids) clips.push({ k: uid(), m: id, i: 0, o: media[id].image ? PHOTO_LEN : media[id].duration }); });
   fit(); toast(`${ids.length}개를 타임라인 끝에 넣었어요`);
 };
 
@@ -1274,7 +1294,7 @@ $('pDel').onclick = async () => {
   document.title = `${p.name} · 편집기`;
   drawProjects(PID);
   setPmedia(p.media);
-  clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
+  clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(media[c.m].image && c.o - c.i < 0.1 ? c.i + PHOTO_LEN : c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
   ratio = p.ratio || 'auto';
   subs = { ...subs, ...(p.subs || {}) };
   setVoice({ voice: p.voice ? { ...p.voice, url: '/voices/' + p.voice.file } : null, mute: !!p.mute });

@@ -275,15 +275,17 @@ def run_ffmpeg(args, total, on_progress=None):
 def probe(path):
     """{duration, width, height, audio} — 영상 스트림이 없으면 width=0."""
     info = json.loads(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration,format_name",
          "-of", "json", str(path)]))
     v = next((s for s in info.get("streams", []) if s["codec_type"] == "video"), None)
     w, h = (v["width"], v["height"]) if v else (0, 0)
     rot = v and (v.get("tags", {}).get("rotate") or next((d.get("rotation") for d in v.get("side_data_list", [])), 0))
     if rot and abs(int(float(rot))) % 180 == 90:  # 휴대폰 세로 영상
         w, h = h, w
+    fmt = info["format"].get("format_name", "")
     return {"duration": float(info["format"].get("duration", 0)), "width": w, "height": h,
-            "audio": any(s["codec_type"] == "audio" for s in info.get("streams", []))}
+            "audio": any(s["codec_type"] == "audio" for s in info.get("streams", [])),
+            "image": fmt == "image2" or fmt.endswith("_pipe")}  # 사진 한 장
 
 
 def main():
