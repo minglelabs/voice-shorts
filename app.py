@@ -23,6 +23,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import anthropic
+
 import make_short
 from PIL import ImageFont
 
@@ -883,7 +885,89 @@ def _llm_ready(st=None):
         raise RuntimeError(f"번역 모델 서버를 켜지 못했어요 ({LLM_START})")
 
 
+# ---------- 번역 엔진: Claude API(기본) 또는 로컬 LLM ----------
+SETTINGS = DATA / "settings.json"  # API 키 등 (이 Mac 에만, 본인만 읽기)
+CLAUDE_MODEL = "claude-opus-5-5"
+ENGINES = ("claude", "local")
+
+
+def _settings():
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_settings(d):
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(SETTINGS)
+
+
+def _api_key():
+    return _settings().get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY") or ""
+
+
+def _engine():
+    e = _settings().get("translator", "claude")
+    return e if e in ENGINES else "claude"
+
+
+_claude_clients = {}
+
+
+def _claude(system, user):
+    key = _api_key()
+    if not key:
+        raise RuntimeError("Claude API 키를 먼저 등록하세요 (편집기 오른쪽 위 ⚙ 설정)")
+    if key not in _claude_clients:
+        _claude_clients.clear()
+        _claude_clients[key] = anthropic.Anthropic(api_key=key, max_retries=3)
+    try:
+        # 서버 쪽 대체 모델: 안전 분류기가 거절하면 같은 요청을 다른 모델로 다시 처리
+        r = _claude_clients[key].beta.messages.create(
+            model=CLAUDE_MODEL, max_tokens=16000, system=system,
+            messages=[{"role": "user", "content": user}],
+            output_config={"effort": "medium"},
+            betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+    except anthropic.AuthenticationError:
+        raise RuntimeError("Claude API 키가 올바르지 않아요 (⚙ 설정에서 다시 등록)")
+    except anthropic.PermissionDeniedError:
+        raise RuntimeError("이 API 키로는 Claude Opus 5.5 를 쓸 수 없어요")
+    except anthropic.RateLimitError:
+        raise RuntimeError("Claude API 사용량 한도에 걸렸어요. 잠시 뒤 다시 해 주세요")
+    except anthropic.APIStatusError as e:
+        raise RuntimeError(f"Claude API 오류 ({e.status_code}): {e.message[:150]}")
+    except anthropic.APIConnectionError:
+        raise RuntimeError("Claude API 에 연결할 수 없어요 (인터넷 확인)")
+    if r.stop_reason == "refusal":
+        raise RuntimeError("Claude 가 이 내용의 번역을 거절했어요")
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+
+def _ready(st=None):
+    """번역 엔진 준비: Claude 는 키 확인, 로컬은 서버를 켬."""
+    if _engine() == "claude":
+        if not _api_key():
+            raise RuntimeError("Claude API 키를 먼저 등록하세요 (편집기 오른쪽 위 ⚙ 설정)")
+    else:
+        _llm_ready(st)
+
+
+def _json_obj(text):
+    """```json 울타리나 앞뒤 말이 붙어도 JSON 객체만 꺼냄."""
+    a, b = text.find("{"), text.rfind("}")
+    return json.loads(text[a:b + 1] if a >= 0 and b > a else text)
+
+
 def _chat(system, user, json_mode=True, temperature=0.2):
+    if _engine() == "claude":
+        return _claude(system, user)
+    return _chat_local(system, user, json_mode, temperature)
+
+
+def _chat_local(system, user, json_mode=True, temperature=0.2):
     body = {"model": LLM_MODEL, "temperature": temperature, "max_tokens": 4096,
             "chat_template_kwargs": {"enable_thinking": False},  # Qwen3: 생각 과정 없이 바로 답
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
@@ -898,7 +982,7 @@ def _chat(system, user, json_mode=True, temperature=0.2):
 
 def _translate(lines, src, tgt, on_progress=None, st=None):
     """자막 줄들을 번역. 전체 대본을 맥락으로 주고, 줄 수와 순서는 그대로."""
-    _llm_ready(st)
+    _ready(st)
     if st is not None:
         st.update(status="translate", lang=tgt)
     script = "\n".join(lines)
@@ -919,7 +1003,7 @@ def _translate(lines, src, tgt, on_progress=None, st=None):
         res = None
         for _ in range(2):
             try:
-                t = json.loads(_chat(system, user))["t"]
+                t = _json_obj(_chat(system, user))["t"]
                 if isinstance(t, list) and len(t) == len(batch):
                     res = [str(x).strip() for x in t]
                     break
@@ -1003,6 +1087,54 @@ def _start_sub_job(pid, target, *args):
     return st
 
 
+class SettingsReq(BaseModel):
+    anthropic_api_key: str | None = None
+    translator: str | None = None
+
+
+def _settings_out():
+    st, key = _settings(), _api_key()
+    return {"translator": _engine(), "model": CLAUDE_MODEL, "has_key": bool(key),
+            "key_hint": ("…" + key[-4:]) if key else "", "key_from_env": bool(key) and not st.get("anthropic_api_key")}
+
+
+@app.get("/api/settings")
+def get_settings():
+    return _settings_out()
+
+
+@app.put("/api/settings")
+def put_settings(req: SettingsReq):
+    st = _settings()
+    if req.anthropic_api_key is not None:
+        key = req.anthropic_api_key.strip()
+        try:  # 토큰을 쓰지 않는 모델 조회로 키 확인
+            anthropic.Anthropic(api_key=key, max_retries=1).models.retrieve(CLAUDE_MODEL)
+        except anthropic.AuthenticationError:
+            raise HTTPException(400, "API 키가 올바르지 않아요")
+        except anthropic.PermissionDeniedError:
+            raise HTTPException(400, "이 키로는 Claude Opus 5.5 를 쓸 수 없어요")
+        except anthropic.APIStatusError as e:
+            raise HTTPException(400, f"키 확인 실패 ({e.status_code})")
+        except anthropic.APIConnectionError:
+            raise HTTPException(400, "Claude API 에 연결할 수 없어요 (인터넷 확인)")
+        st["anthropic_api_key"] = key
+    if req.translator is not None:
+        if req.translator not in ENGINES:
+            raise HTTPException(400, "모르는 번역 엔진")
+        st["translator"] = req.translator
+    _save_settings(st)
+    return _settings_out()
+
+
+@app.delete("/api/settings/key")
+def delete_key():
+    st = _settings()
+    st.pop("anthropic_api_key", None)
+    _save_settings(st)
+    return _settings_out()
+
+
 class TranslateReq(BaseModel):
     text: str
     langs: list[str]
@@ -1015,7 +1147,7 @@ def translate_text(req: TranslateReq):
     if not req.text.strip() or not langs:
         return {"tr": {}}
     try:
-        _llm_ready()
+        _ready()
         out = {}
         for lang in langs:
             out[lang] = _chat(
