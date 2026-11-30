@@ -22,8 +22,9 @@ uv venv && uv pip install -r requirements.txt
 
 ## 웹으로 쓰기
 ```bash
-.venv/bin/python app.py   # http://localhost:8000
+scripts/service.sh install   # 백그라운드 서비스로 켜기 → http://localhost:8000
 ```
+터미널이나 창을 닫아도 계속 켜져 있고, 죽으면 자동으로 다시 켜지며, 로그인하면 자동으로 시작합니다. `scripts/service.sh restart | stop | status | log`. 잠깐 직접 띄워 보려면 `.venv/bin/python app.py`.
 1. 음성 파일을 끌어다 놓거나 클릭해서 선택. **여러 개를 한 번에 올리거나 작업 중에 더 추가하면 큐에 쌓여 순서대로 처리**됩니다
 2. 작업마다 진행률(%)과 남은 예상 시간이 표시됩니다. 대기 중인 작업은 "약 N초 후 완료"로 표시
 3. 끝난 작업을 누르면 썸네일 문구·구절별 자막을 고칠 수 있고, **수정한 내용으로 다시 만들기**는 음성 인식 없이 몇 초면 끝남

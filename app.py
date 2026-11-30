@@ -230,7 +230,7 @@ def list_jobs():
         p, rem = eta.get(j["id"]) or progress(j, now)
         v = j["version"]
         out.append({
-            "id": j["id"], "name": j["name"], "duration": j["duration"], "status": j["status"],
+            "id": j["id"], "name": j["name"], "duration": j["duration"], "status": j["status"], "created": j.get("created", 0),
             "task": j["task"], "error": j["error"], "progress": round(p, 4), "eta": round(rem, 1),
             "rev": j["rev"], "phrases": j["phrases"], "thumb": j["thumb"], "trim": j["trim"],
             "video": f"/jobs/{j['id']}/short.mp4?v={v}" if v else None,

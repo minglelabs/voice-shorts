@@ -84,10 +84,13 @@
           text-decoration:none; font-size:13px; }
   .dl a:hover { border-color:#666; }
   @media (max-width:820px) { main { grid-template-columns:1fr; } aside { position:static; } }
+  #offline { position:sticky; top:0; z-index:10; margin-bottom:14px; padding:10px 14px; border-radius:10px; background:#3a1f1f;
+             border:1px solid #6b2f2f; color:#ffb4b4; font-size:14px; }
 </style>
 </head>
 <body>
 <main>
+  <div id="offline" hidden>서버에 연결할 수 없어요 · 다시 연결하는 중… (서버가 다시 켜지면 하던 작업을 이어서 처리해요)</div>
   <h1>voice-shorts <small>녹음 파일 → 검정 배경 흰 자막 9:16 쇼츠</small>
     <nav class="tabs"><a href="/" class="on">쇼츠 만들기</a><a href="/editor">편집기</a></nav></h1>
 
@@ -173,6 +176,10 @@ function drawQueue() {  // 카드는 한 번 만들고 내용만 갱신 (매번 
     d.querySelector('.bar i').style.width = (j.progress * 100).toFixed(1) + '%';
   }
   for (const d of [...$('queue').children]) if (!jobs.some(j => j.id === d.dataset.id)) d.remove();
+  // 최근에 올린 것이 위로 (순서가 다를 때만 옮김: 매번 옮기면 클릭이 씹힘)
+  const want = [...jobs].sort((a, b) => b.created - a.created).map(j => j.id);
+  const now = [...$('queue').children].map(d => d.dataset.id);
+  if (want.join() !== now.join()) want.forEach(id => $('queue').append($('queue').querySelector(`[data-id="${id}"]`)));
 }
 
 let thumbTimer;
@@ -254,11 +261,15 @@ function refresh(force = false) {
   drawPreview(j);
 }
 
+let fails = 0;
 async function poll() {
   try {
     jobs = await fetch('/api/jobs').then(r => r.json());
+    fails = 0;
     refresh();
-  } catch {}
+  } catch { fails++; }
+  // 서버가 잠깐 꺼져도 목록은 그대로 두고 알려 줌 (다시 켜지면 하던 작업을 이어서 처리)
+  $('offline').hidden = fails < 3;
 }
 setInterval(poll, 500);
 poll();
