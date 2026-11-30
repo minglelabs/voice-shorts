@@ -452,9 +452,12 @@ class Text(BaseModel):  # 화면 위 글자 (텍스트 트랙)
     tr: dict[str, str] = {}  # 언어 → 번역문
 
 
-class Watermark(BaseModel):  # 영상 전체에 계속 보이는 워터마크
+class Watermark(BaseModel):  # 영상 전체에 계속 보이는 워터마크 (여러 개)
+    id: str = ""
     on: bool = False
-    type: str = "text"  # text | image
+    type: str = "text"  # text | image | sns
+    sns: str = ""  # sns 종류: threads | instagram | x | youtube | tiktok | xiaohongshu
+    handle: str = ""  # sns 아이디 (@...)
     text: str = ""
     img: str | None = None  # WMARKS 안 파일 이름
     x: float = 0.85  # 가운데 위치 (화면 대비 0~1)
@@ -464,7 +467,8 @@ class Watermark(BaseModel):  # 영상 전체에 계속 보이는 워터마크
 
 
 class Project(BaseModel):
-    wm: Watermark | None = None
+    wm: Watermark | None = None  # 예전 단일 워터마크 (wms 가 있으면 무시)
+    wms: list[Watermark] = []
     texts: list[list[Text]] = []  # 텍스트 트랙들 (아래 → 위, 영상들보다 위에 보임)
     clips: list[Clip]  # 메인 트랙 (순서대로 이어 붙임)
     tracks: list[list[Clip]] = []  # 위 트랙들 (아래 → 위 순서, 위 트랙이 화면 위에 올라옴)
@@ -659,7 +663,7 @@ def put_project(pid: str, req: Project):
         p = _pload(pid)
         d = req.model_dump()
         p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], texts=[t for t in d["texts"] if t],
-                 ratio=d["ratio"], size=d["size"], wm=d["wm"])
+                 ratio=d["ratio"], size=d["size"], wm=d["wm"], wms=d["wms"])
         used = [c["m"] for c in d["clips"]] + [c["m"] for t in d["tracks"] for c in t]
         p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"] and m != BLACK]
         _psave(p)
@@ -824,8 +828,95 @@ def upload_voice(pid: str, file: UploadFile):
     return {"voice": _voice_out(p), "mute": p.get("mute", False)}
 
 
+# ---------- SNS 마크: 아이콘(직접 그린 단순한 모양) + @아이디 ----------
+SNS = ("threads", "instagram", "x", "youtube", "tiktok", "xiaohongshu")
+
+
+def _sns_icon(sns, S=120):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    R = round(S * 0.24)
+    bold = make_short.find_font(None)
+    if sns == "instagram":  # 노랑→분홍→보라 대각선 그라데이션 + 흰 카메라 모양
+        g = Image.new("RGBA", (S, S))
+        stops = [(0, (254, 218, 117)), (0.35, (250, 126, 30)), (0.6, (214, 41, 118)), (0.8, (150, 47, 191)), (1, (79, 91, 213))]
+        px = g.load()
+        for yy in range(S):
+            for xx in range(S):
+                t = (xx + (S - yy)) / (2 * S)
+                for (a, ca), (b, cb) in zip(stops, stops[1:]):
+                    if a <= t <= b:
+                        f = (t - a) / (b - a)
+                        px[xx, yy] = tuple(round(ca[i] + (cb[i] - ca[i]) * f) for i in range(3)) + (255,)
+                        break
+        mask = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), R, fill=255)
+        im.paste(g, (0, 0), mask)
+        w = round(S * 0.075)
+        d.rounded_rectangle((S * 0.22, S * 0.22, S * 0.78, S * 0.78), round(S * 0.17), outline="white", width=w)
+        d.ellipse((S * 0.36, S * 0.36, S * 0.64, S * 0.64), outline="white", width=w)
+        d.ellipse((S * 0.64, S * 0.29, S * 0.71, S * 0.36), fill="white")
+    elif sns == "youtube":  # 빨간 둥근 사각형 + 흰 삼각형
+        d.rounded_rectangle((0, S * 0.15, S - 1, S * 0.85), R, fill=(255, 0, 0))
+        d.polygon([(S * 0.41, S * 0.33), (S * 0.41, S * 0.67), (S * 0.69, S * 0.5)], fill="white")
+    elif sns == "xiaohongshu":  # 빨간 둥근 사각형 + 小红书
+        d.rounded_rectangle((0, 0, S - 1, S - 1), R, fill=(255, 36, 66))
+        zh = _font_for("zh")[1]
+        try:
+            f = ImageFont.truetype(str(zh), round(S * 0.27), index=1)  # 굵은 글꼴이 있으면
+        except Exception:
+            f = ImageFont.truetype(str(zh), round(S * 0.27))
+        d.text((S / 2, S / 2), "小红书", font=f, fill="white", anchor="mm")
+    else:  # 검정 둥근 사각형
+        d.rounded_rectangle((0, 0, S - 1, S - 1), R, fill=(0, 0, 0))
+        if sns == "x":  # 굵은 획 + 가는 획
+            d.line((S * 0.27, S * 0.25, S * 0.73, S * 0.75), fill="white", width=round(S * 0.11))
+            d.line((S * 0.73, S * 0.25, S * 0.27, S * 0.75), fill="white", width=round(S * 0.05))
+        elif sns == "threads":
+            d.text((S / 2, S * 0.47), "@", font=ImageFont.truetype(str(bold), round(S * 0.72)), fill="white", anchor="mm")
+        elif sns == "tiktok":  # 음표: 하늘색·빨강을 살짝 어긋나게 겹치고 흰색
+            def note(dx, dy, c):
+                cx, cy, r, w = S * 0.4 + dx, S * 0.66 + dy, S * 0.16, round(S * 0.09)
+                d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=c, width=w)
+                d.rectangle((cx + r - w, S * 0.16 + dy, cx + r, cy), fill=c)
+                d.arc((cx + r - w, S * 0.04 + dy, cx + r + S * 0.24, S * 0.4 + dy), 180, 270, fill=c, width=w)
+            note(-S * 0.025, -S * 0.02, (37, 244, 238))
+            note(S * 0.025, S * 0.02, (254, 44, 85))
+            note(0, 0, "white")
+    return im
+
+
+def _sns_png(sns, handle):
+    """SNS 마크 이미지 (아이콘 + 흰 글자 @아이디, 검정 테두리). 미리보기와 내보내기가 같은 이미지를 씀."""
+    import hashlib
+    from PIL import Image, ImageDraw
+    handle = handle.strip()[:40]
+    out = CACHE / f"sns_{sns}_{hashlib.md5(handle.encode()).hexdigest()[:10]}_v2.png"
+    if out.exists():
+        return out
+    S, pad = 120, 8
+    icon = _sns_icon(sns, S)
+    f = ImageFont.truetype(str(make_short.find_font(None)), 78)
+    tw = round(f.getlength(handle)) + 2 * pad if handle else 0
+    im = Image.new("RGBA", (S + (round(S * 0.22) + tw if handle else 0), S + 2 * pad), (0, 0, 0, 0))
+    im.paste(icon, (0, pad), icon)
+    if handle:
+        ImageDraw.Draw(im).text((S + round(S * 0.22), (S + 2 * pad) / 2), handle, font=f, fill="white", anchor="lm",
+                                stroke_width=5, stroke_fill=(0, 0, 0))
+    im.save(out)
+    return out
+
+
+@app.get("/api/sns-mark.png")
+def sns_mark(sns: str, handle: str = ""):
+    if sns not in SNS:
+        raise HTTPException(404, "모르는 SNS")
+    return FileResponse(_sns_png(sns, handle), headers={"Cache-Control": "max-age=31536000"})
+
+
 @app.post("/api/projects/{pid}/watermark")
-def upload_watermark(pid: str, file: UploadFile):
+def upload_watermark(pid: str, file: UploadFile, wid: str = ""):
     """워터마크 이미지 (투명 배경 유지, 회전 반영해 PNG 로 저장)."""
     _pload(pid)
     from PIL import Image, ImageOps
@@ -834,7 +925,8 @@ def upload_watermark(pid: str, file: UploadFile):
     except Exception:
         raise HTTPException(400, "이미지 파일이 아니에요")
     im.thumbnail((1600, 1600))
-    name = f"{pid}.png"
+    wid = "".join(ch for ch in wid if ch.isalnum())[:16]
+    name = f"{pid}_{wid}.png" if wid else f"{pid}.png"
     im.save(WMARKS / name)
     return {"img": name, "url": f"/watermarks/{name}?v={int(time.time())}", "w": im.width, "h": im.height}
 
@@ -1332,7 +1424,7 @@ def wrap_balanced(line, font, maxw):
     return pack(hi)
 
 
-def _write_ass(subs, W, H, out, texts=(), wm=None):
+def _write_ass(subs, W, H, out, texts=(), wms=()):
     """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
     use_subs = subs["on"] and subs["cues"]
     order = [subs["src"], *subs["langs"]]
@@ -1369,7 +1461,7 @@ def _write_ass(subs, W, H, out, texts=(), wm=None):
         bord = round(fs * 0.25) if tx.box else max(2, round(fs * 0.06))
         events.append(f"Dialogue: {lane + 1},{make_short.ass_time(tx.t)},{make_short.ass_time(tx.t + tx.d)},{style},,0,0,0,,"
                       f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{bord}\\1c{_ass_color(tx.color)}}}{body}")
-    if wm and wm.on and wm.type == "text" and wm.text.strip():  # 글자 워터마크: 영상 내내, 맨 위
+    for wm in [w for w in wms if w.on and w.type == "text" and w.text.strip()]:  # 글자 워터마크: 영상 내내, 맨 위
         fs = max(8, round(min(W, H) * 0.045 * min(max(wm.size, 0.2), 5)))
         t = wm.text.strip().replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/")
         half = ImageFont.truetype(str(tpath), fs).getlength(t) / 2 + fs * 0.1
@@ -1459,7 +1551,7 @@ def _voice_chain(n, voice):
     return f"[{n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={voice.get('vol', 1.0):.3f},{shift}[nv]"
 
 
-def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_total=0.0, wm_img=None):
+def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_total=0.0, wm_imgs=()):
     """메인 트랙을 이어 붙이고(크롭 후 화면 비율이 다르면 검정 여백), 위 트랙 클립들을 그 시각에 겹쳐 올린 W×H 30fps mp4.
     소리는 모든 트랙 + 음성 트랙을 섞고, 자막을 구움. ovs: [(path, info, a, b, sp, crop, t0)] 아래 트랙부터."""
     FPS = make_short.FPS
@@ -1494,12 +1586,12 @@ def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_
             graph += (f";[{vi}:a:0]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
                       f"adelay={int(t0 * 1000)}:all=1[oa{j}]")
             mix.append(f"[oa{j}]")
-    graph += f";[{base}]format=yuv420p" + (f",subtitles=filename={ass}" if ass else "") + ("[vs]" if wm_img else "[v]")
-    if wm_img:  # 이미지 워터마크: 맨 위에 영상 내내 (path, x, y, w, 불투명도)
-        path, x, y, w, op = wm_img
+    graph += f";[{base}]format=yuv420p" + (f",subtitles=filename={ass}" if ass else "") + ("[w0]" if wm_imgs else "[v]")
+    for k, (path, x, y, w, h, op) in enumerate(wm_imgs):  # 이미지·SNS 워터마크: 맨 위에 영상 내내
         args += ["-loop", "1", "-i", str(path)]
-        graph += (f";[{n}:v]scale={w}:-2,format=rgba,colorchannelmixer=aa={op:.3f}[wm]"
-                  f";[vs][wm]overlay=x={x}:y={y}:shortest=1,format=yuv420p[v]")
+        last = k == len(wm_imgs) - 1
+        graph += (f";[{n}:v]scale={w}:{h},format=rgba,colorchannelmixer=aa={op:.3f}[wm{k}]"
+                  f";[w{k}][wm{k}]overlay=x={x}:y={y}:shortest=1" + (",format=yuv420p[v]" if last else f"[w{k + 1}]"))
         n += 1
     clip_audio = "[a0]"
     if mix:
@@ -1557,21 +1649,31 @@ def start_export(pid: str, p: Project):
     W, H = _canvas(p)
     subs = _subs(saved)
     ass = None
-    wm, wm_img = p.wm, None
-    if wm and wm.on and wm.type == "image" and wm.img and (WMARKS / wm.img).exists():
-        from PIL import Image
-        iw, ih = Image.open(WMARKS / wm.img).size
-        w = max(2, round(W * 0.22 * min(max(wm.size, 0.1), 5)) // 2 * 2)
-        h = round(w * ih / iw)
+    wms = [w for w in (p.wms or ([p.wm] if p.wm else [])) if w.on]
+    wm_imgs = []
+    from PIL import Image
+    for wm in wms:
+        if wm.type == "image" and wm.img and (WMARKS / wm.img).exists():
+            path = WMARKS / wm.img
+            iw, ih = Image.open(path).size
+            w = max(2, round(W * 0.22 * min(max(wm.size, 0.1), 5)) // 2 * 2)  # 이미지: 화면 폭의 22%
+            h = max(2, round(w * ih / iw) // 2 * 2)
+        elif wm.type == "sns" and wm.sns in SNS:
+            path = _sns_png(wm.sns, wm.handle)
+            iw, ih = Image.open(path).size
+            h = max(2, round(min(W, H) * 0.05 * min(max(wm.size, 0.1), 5)) // 2 * 2)  # SNS: 짧은 변의 5% 높이
+            w = max(2, round(h * iw / ih) // 2 * 2)
+        else:
+            continue
         x = round(min(max(wm.x * W - w / 2, 0), max(W - w, 0)))
         y = round(min(max(wm.y * H - h / 2, 0), max(H - h, 0)))
-        wm_img = (WMARKS / wm.img, x, y, w, min(max(wm.opacity, 0.05), 1))
-    if (subs["on"] and subs["cues"]) or texts or (wm and wm.on and wm.type == "text" and wm.text.strip()):
+        wm_imgs.append((path, x, y, w, h, min(max(wm.opacity, 0.05), 1)))
+    if (subs["on"] and subs["cues"]) or texts or any(w.type == "text" and w.text.strip() for w in wms):
         ass = CACHE / f"subs_{pid}.ass"
-        _write_ass(subs, W, H, ass, texts, wm)
+        _write_ass(subs, W, H, ass, texts, wms)
     st.update(status="running", progress=0.0, url=None, error=None)
     threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass, ovs,
-                                                   max([tx.t + tx.d for _, tx in texts], default=0.0), wm_img),
+                                                   max([tx.t + tx.d for _, tx in texts], default=0.0), wm_imgs),
                      daemon=True).start()
     return {"ok": True}
 

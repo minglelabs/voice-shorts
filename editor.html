@@ -257,10 +257,17 @@
   #setDlg .row { display:flex; gap:6px; align-items:center; }
   #setDlg .muted a { color:#9ab; }
   #wmLayer { position:absolute; inset:0; z-index:25; pointer-events:none; overflow:hidden; }
-  #wmEl { position:absolute; transform:translate(-50%, -50%); pointer-events:auto; cursor:move; white-space:nowrap; color:#fff; font-weight:700;
+  .wmin { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:7px; padding:6px 8px; font:inherit; font-size:13px; }
+  .wmrow { display:flex; align-items:center; gap:6px; padding:4px 6px; border:1px solid var(--line); border-radius:7px; font-size:12.5px; cursor:pointer; }
+  .wmrow.on { border-color:var(--sel); }
+  .wmrow span { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .wmrow button { background:none; border:0; color:#777; cursor:pointer; font-size:14px; padding:0 2px; }
+  .wmrow button:hover { color:#ff6b6b; }
+  .wmEl.sel { outline:1px dashed #fff; outline-offset:3px; }
+  .wmEl { position:absolute; transform:translate(-50%, -50%); pointer-events:auto; cursor:move; white-space:nowrap; color:#fff; font-weight:700;
           font-family:"Pretendard", "Apple SD Gothic Neo", sans-serif; paint-order:stroke fill; -webkit-text-stroke:1px #000; line-height:1.2; }
-  #wmEl img { display:block; width:100%; pointer-events:none; }
-  #wmEl:hover { outline:1px dashed #fff8; outline-offset:3px; }
+  .wmEl img { display:block; width:100%; height:100%; pointer-events:none; }
+  .wmEl:hover { outline:1px dashed #fff8; outline-offset:3px; }
 </style>
 </head>
 <body>
@@ -339,7 +346,7 @@
         <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div>
       <div id="layers"></div>
       <div id="texts"></div>
-      <div id="wmLayer"><div id="wmEl" hidden></div></div>
+      <div id="wmLayer"></div>
       <div id="subov"></div>
       <audio id="va" preload="auto"></audio>
       <div class="ph" id="emptyPv"><div>왼쪽 영상의 + 를 누르거나<br>타임라인으로 끌어다 놓으세요</div></div>
@@ -371,12 +378,18 @@
       </div>
     </div>
     <div class="sbox" id="wmBox">
-      <label style="color:var(--text);font-size:13px"><input type="checkbox" id="wmOn"> <b>워터마크</b></label>
-      <div id="wmOpts" hidden style="display:flex;flex-direction:column;gap:8px">
-        <div class="chips"><button class="chip" data-wt="text">글자</button><button class="chip" data-wt="image">이미지</button></div>
-        <input id="wmText" placeholder="@채널이름" maxlength="60" spellcheck="false"
-               style="background:#1a1a1d;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px">
+      <div class="vrow"><b style="font-size:13px;flex:1">워터마크</b>
+        <button class="sbtn" data-add="text">+ 글자</button><button class="sbtn" data-add="image">+ 이미지</button><button class="sbtn" data-add="sns">+ SNS</button></div>
+      <div id="wmList" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div id="wmOpts" hidden style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:8px">
+        <input id="wmText" placeholder="@채널이름" maxlength="60" spellcheck="false" class="wmin">
         <div id="wmImgRow" class="vrow"><button class="sbtn" id="wmPick">이미지 선택</button><span class="muted" id="wmImgSt">PNG 로고 (투명 배경 OK)</span></div>
+        <div id="wmSnsRow" style="display:flex;flex-direction:column;gap:6px">
+          <div class="chips" id="wmSns"><button class="chip" data-s="threads">Threads</button><button class="chip" data-s="instagram">Instagram</button>
+            <button class="chip" data-s="x">X</button><button class="chip" data-s="youtube">YouTube</button><button class="chip" data-s="tiktok">TikTok</button>
+            <button class="chip" data-s="xiaohongshu">小红书</button></div>
+          <input id="wmHandle" placeholder="@아이디 (비우면 아이콘만)" maxlength="40" spellcheck="false" class="wmin">
+        </div>
         <input id="wmFile" type="file" accept="image/*" hidden>
         <div class="chips" id="wmPos"><button class="chip" data-p="tl">↖</button><button class="chip" data-p="tr">↗</button>
           <button class="chip" data-p="c">가운데</button><button class="chip" data-p="bl">↙</button><button class="chip" data-p="br">↘</button></div>
@@ -561,7 +574,7 @@ function clipAt(t) {  // t 위치의 클립 번호 (끝이면 마지막)
   return clips.length - 1;
 }
 let ratio = 'auto';      // 화면 비율: auto(첫 클립 모양) | "9:16" ...
-const snapshot = () => JSON.stringify({ clips, tracks, texts, wm, sel, sels: [...sels], T, ratio });
+const snapshot = () => JSON.stringify({ clips, tracks, texts, wms, sel, sels: [...sels], T, ratio });
 function commit(fn) {  // 되돌리기 기록을 남기고 변경
   undoStack.push(snapshot()); redoStack = [];
   if (undoStack.length > 200) undoStack.shift();
@@ -569,13 +582,13 @@ function commit(fn) {  // 되돌리기 기록을 남기고 변경
   T = Math.min(T, total());
   changed();
 }
-function restore(snap) { const s = JSON.parse(snap); clips = s.clips; tracks = s.tracks || []; texts = s.texts || []; wm = s.wm || wm; sel = s.sel; sels = new Set(s.sels || (s.sel ? [s.sel] : [])); ratio = s.ratio || 'auto'; T = Math.min(s.T, total()); changed(); }
+function restore(snap) { const s = JSON.parse(snap); clips = s.clips; tracks = s.tracks || []; texts = s.texts || []; wms = s.wms || wms; sel = s.sel; sels = new Set(s.sels || (s.sel ? [s.sel] : [])); ratio = s.ratio || 'auto'; T = Math.min(s.T, total()); changed(); }
 function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
 function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
 
 const projectJSON = () => ({ ratio, size: canvasWH(), clips: clips.map(({ m, i, o, s, c }) => ({ m, i, o, s: s || 1, c: c || null })),
   tracks: tracks.map(t => t.map(({ m, i, o, s, c, t: at }) => ({ m, i, o, s: s || 1, c: c || null, t: at }))),
-  texts: texts.map(r => r.map(({ k, ...x }) => x)), wm });
+  texts: texts.map(r => r.map(({ k, ...x }) => x)), wms, wm: null });
 let saveTimer;
 function changed() {
   stop(); render(); seek(T);
@@ -1130,75 +1143,123 @@ $('txBox').onchange = () => { const ts = txTargets(); if (ts.length) { txLive(()
 document.querySelectorAll('#txColors .chip').forEach(b => b.onclick = () => { const ts = txTargets(); if (ts.length) { txLive(() => ts.forEach(x => { x.color = b.dataset.c; })); txEnd(); drawTxPanel(); } });
 new ResizeObserver(() => drawTexts()).observe($('screen'));
 
-// ---------- 워터마크 (영상 전체, 맨 위) ----------
-let wm = { on: false, type: 'text', text: '', img: null, x: 0.85, y: 0.06, size: 1, opacity: 0.7 };
-let wmUrl = '', wmSnap = null;
+// ---------- 워터마크 (여러 개, 영상 전체, 맨 위) ----------
+const WM0 = { on: true, type: 'text', text: '', img: null, sns: 'instagram', handle: '', x: 0.85, y: 0.06, size: 1, opacity: 0.7 };
+const SNSN = { threads: 'Threads', instagram: 'Instagram', x: 'X', youtube: 'YouTube', tiktok: 'TikTok', xiaohongshu: '小红书' };
+let wms = [], wmSel = null, wmSnap = null, wmVer = Date.now();
+const curWm = () => wms.find(w => w.id === wmSel) || null;
+const wmImgUrl = w => w.type === 'image' ? (w.img ? `/watermarks/${w.img}?v=${wmVer}` : '')
+  : w.type === 'sns' ? `/api/sns-mark.png?sns=${w.sns}&handle=${encodeURIComponent((w.handle || '').trim())}` : '';
+const wmShows = w => w.on && (w.type === 'text' ? w.text.trim() : w.type === 'image' ? w.img : w.sns);
+const wmLabel = w => w.type === 'text' ? (w.text.trim() || '(빈 글자)') : w.type === 'image' ? (w.img ? '이미지' : '이미지 (선택 안 함)')
+  : `${SNSN[w.sns] || 'SNS'} ${w.handle || ''}`;
 function drawWm() {
-  const el = $('wmEl'), [cw, ch] = canvasWH(), sw = $('screen').clientWidth, sh = $('screen').clientHeight, sc = sw / cw;
-  const show = wm.on && (wm.type === 'text' ? wm.text.trim() : wm.img) && allClips().length;
-  el.hidden = !show;
-  $('wmOn').checked = wm.on; $('wmOpts').hidden = !wm.on;
-  document.querySelectorAll('#wmBox [data-wt]').forEach(b => b.classList.toggle('on', b.dataset.wt === wm.type));
-  $('wmText').hidden = wm.type !== 'text'; $('wmImgRow').hidden = wm.type !== 'image';
-  if (document.activeElement !== $('wmText')) $('wmText').value = wm.text;
-  if (!wmSnap) { $('wmSize').value = Math.round(wm.size * 100); $('wmOp').value = Math.round(wm.opacity * 100); }
-  $('wmImgSt').textContent = wm.img ? '올린 이미지 사용 중 · 바꾸려면 다시 선택' : 'PNG 로고 (투명 배경 OK)';
-  if (!show) return;
-  el.style.opacity = wm.opacity;
-  if (wm.type === 'text') {  // 내보내기와 같은 크기: 짧은 변의 4.5%
-    if (el.textContent !== wm.text.trim() || el.firstChild?.tagName === 'IMG') el.textContent = wm.text.trim();
-    el.style.fontSize = Math.min(cw, ch) * 0.045 * wm.size * sc + 'px'; el.style.width = '';
-  } else {  // 화면 폭의 22%
-    if (el.firstChild?.tagName !== 'IMG' || el.firstChild.getAttribute('src') !== wmUrl) el.innerHTML = `<img src="${wmUrl}" alt="">`;
-    el.style.width = cw * 0.22 * wm.size * sc + 'px'; el.style.fontSize = '';
+  const layer = $('wmLayer'), [cw, ch] = canvasWH(), sw = $('screen').clientWidth, sh = $('screen').clientHeight, sc = sw / cw;
+  const keep = new Set();
+  for (const w of wms) {  // 미리보기: 내보내기와 같은 크기 (글자: 짧은 변 4.5%, 이미지: 폭 22%, SNS: 짧은 변 5% 높이)
+    if (!wmShows(w) || !allClips().length) continue;
+    keep.add(w.id);
+    let el = layer.querySelector(`.wmEl[data-id="${w.id}"]`);
+    if (!el) { el = document.createElement('div'); el.className = 'wmEl'; el.dataset.id = w.id; layer.append(el); }
+    el.style.opacity = w.opacity;
+    el.classList.toggle('sel', w.id === wmSel && !$('wmOpts').hidden);
+    if (w.type === 'text') {
+      if (el.firstChild?.tagName === 'IMG' || el.textContent !== w.text.trim()) el.textContent = w.text.trim();
+      Object.assign(el.style, { fontSize: Math.min(cw, ch) * 0.045 * w.size * sc + 'px', width: '', height: '' });
+    } else {
+      const url = wmImgUrl(w);
+      if (el.firstChild?.tagName !== 'IMG' || el.firstChild.getAttribute('src') !== url) {
+        el.innerHTML = `<img src="${url}" alt="">`;
+        el.firstChild.onload = () => drawWm();
+      }
+      const img = el.firstChild, ar = img.naturalWidth ? img.naturalWidth / img.naturalHeight : 3;
+      if (w.type === 'image') { const ww = cw * 0.22 * w.size * sc; Object.assign(el.style, { width: ww + 'px', height: ww / ar + 'px' }); }
+      else { const hh = Math.min(cw, ch) * 0.05 * w.size * sc; Object.assign(el.style, { height: hh + 'px', width: hh * ar + 'px' }); }
+      el.style.fontSize = '';
+    }
+    const ew = el.offsetWidth, eh = el.offsetHeight;  // 화면 밖으로 안 나가게 (내보내기와 같게)
+    el.style.left = Math.min(Math.max(w.x * sw, ew / 2), sw - ew / 2) + 'px';
+    el.style.top = Math.min(Math.max(w.y * sh, eh / 2), sh - eh / 2) + 'px';
   }
-  const w = el.offsetWidth, h = el.offsetHeight;  // 화면 밖으로 안 나가게 (내보내기와 같게)
-  el.style.left = Math.min(Math.max(wm.x * sw, w / 2), sw - w / 2) + 'px';
-  el.style.top = Math.min(Math.max(wm.y * sh, h / 2), sh - h / 2) + 'px';
+  layer.querySelectorAll('.wmEl').forEach(el => { if (!keep.has(el.dataset.id)) el.remove(); });
+}
+function drawWmPanel() {
+  const list = $('wmList');
+  list.innerHTML = wms.length ? '' : '<div class="muted">없음 · 위 버튼으로 추가</div>';
+  for (const w of wms) {
+    const r = document.createElement('div');
+    r.className = 'wmrow' + (w.id === wmSel ? ' on' : '');
+    r.innerHTML = `<input type="checkbox" title="켜기/끄기"><span></span><button title="지우기">×</button>`;
+    r.querySelector('span').textContent = wmLabel(w);
+    const cb = r.querySelector('input'); cb.checked = w.on;
+    cb.onclick = e => e.stopPropagation();
+    cb.onchange = () => { wmLive(() => { w.on = cb.checked; }); wmEnd(); };
+    r.querySelector('button').onclick = e => { e.stopPropagation(); wmLive(() => { wms = wms.filter(x => x !== w); if (wmSel === w.id) wmSel = wms[0]?.id || null; }); wmEnd(); };
+    r.onclick = () => { wmSel = w.id; drawWmPanel(); drawWm(); };
+    list.append(r);
+  }
+  const w = curWm();
+  $('wmOpts').hidden = !w;
+  if (!w) return;
+  $('wmText').hidden = w.type !== 'text'; $('wmImgRow').hidden = w.type !== 'image'; $('wmSnsRow').hidden = w.type !== 'sns';
+  if (document.activeElement !== $('wmText')) $('wmText').value = w.text;
+  if (document.activeElement !== $('wmHandle')) $('wmHandle').value = w.handle || '';
+  document.querySelectorAll('#wmSns .chip').forEach(b => b.classList.toggle('on', b.dataset.s === w.sns));
+  if (!wmSnap) { $('wmSize').value = Math.round(w.size * 100); $('wmOp').value = Math.round(w.opacity * 100); }
+  $('wmImgSt').textContent = w.img ? '이미지 사용 중 · 바꾸려면 다시 선택' : 'PNG 로고 (투명 배경 OK)';
 }
 function wmLive(fn) { if (!wmSnap) wmSnap = snapshot(); fn(); drawWm(); saveSoon(); }
-function wmEnd() { if (wmSnap && wmSnap !== snapshot()) { undoStack.push(wmSnap); redoStack = []; render(); } wmSnap = null; drawWm(); }
-$('wmOn').onchange = () => { wmLive(() => { wm.on = $('wmOn').checked; }); wmEnd(); if (wm.on && wm.type === 'text' && !wm.text) $('wmText').focus(); };
-document.querySelectorAll('#wmBox [data-wt]').forEach(b => b.onclick = () => { wmLive(() => { wm.type = b.dataset.wt; }); wmEnd(); if (wm.type === 'image' && !wm.img) $('wmFile').click(); });
-$('wmText').oninput = () => wmLive(() => { wm.text = $('wmText').value; });
-$('wmText').onchange = wmEnd;
-$('wmText').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') $('wmText').blur(); };
-$('wmSize').oninput = () => wmLive(() => { wm.size = $('wmSize').value / 100; });
-$('wmOp').oninput = () => wmLive(() => { wm.opacity = $('wmOp').value / 100; });
+function wmEnd() { if (wmSnap && wmSnap !== snapshot()) { undoStack.push(wmSnap); redoStack = []; render(); } wmSnap = null; drawWmPanel(); drawWm(); }
+document.querySelectorAll('#wmBox [data-add]').forEach(b => b.onclick = () => {
+  const t = b.dataset.add, w = { ...WM0, id: uid(), type: t, x: 0.85, y: 0.06 + 0.07 * (wms.length % 10) };
+  wmLive(() => { wms.push(w); wmSel = w.id; }); wmEnd();
+  if (t === 'text') $('wmText').focus(); else if (t === 'image') $('wmFile').click(); else $('wmHandle').focus();
+});
+$('wmText').oninput = () => { const w = curWm(); if (w) wmLive(() => { w.text = $('wmText').value; }); };
+$('wmHandle').oninput = () => { const w = curWm(); if (w) wmLive(() => { w.handle = $('wmHandle').value; }); };
+$('wmText').onchange = $('wmHandle').onchange = wmEnd;
+for (const id of ['wmText', 'wmHandle']) $(id).onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') $(id).blur(); };
+document.querySelectorAll('#wmSns .chip').forEach(b => b.onclick = () => { const w = curWm(); if (w) { wmLive(() => { w.sns = b.dataset.s; }); wmEnd(); } });
+$('wmSize').oninput = () => { const w = curWm(); if (w) wmLive(() => { w.size = $('wmSize').value / 100; }); };
+$('wmOp').oninput = () => { const w = curWm(); if (w) wmLive(() => { w.opacity = $('wmOp').value / 100; }); };
 $('wmSize').onchange = $('wmOp').onchange = wmEnd;
 $('wmPick').onclick = () => $('wmFile').click();
 $('wmFile').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f) return;
+  const f = e.target.files[0], w = curWm(); e.target.value = '';
+  if (!f || !w) return;
   const fd = new FormData(); fd.append('file', f);
-  const r = await fetch(`/api/projects/${PID}/watermark`, { method: 'POST', body: fd });
+  const r = await fetch(`/api/projects/${PID}/watermark?wid=${w.id}`, { method: 'POST', body: fd });
   const j = await r.json();
   if (!r.ok) return toast(j.detail || '올리기 실패');
-  wmUrl = j.url;
-  wmLive(() => { wm.img = j.img; wm.type = 'image'; wm.on = true; }); wmEnd();
+  wmVer = Date.now();
+  wmLive(() => { w.img = j.img; w.type = 'image'; w.on = true; }); wmEnd();
 };
 document.querySelectorAll('#wmPos [data-p]').forEach(b => b.onclick = () => {  // 모서리·가운데에 여백 두고
-  const el = $('wmEl'), sw = $('screen').clientWidth, sh = $('screen').clientHeight, m = Math.min(sw, sh) * 0.04;
-  const w = el.offsetWidth / sw, h = el.offsetHeight / sh, mx = m / sw, my = m / sh, p = b.dataset.p;
+  const w = curWm(), el = w && $('wmLayer').querySelector(`.wmEl[data-id="${w.id}"]`);
+  if (!w || !el) return;
+  const sw = $('screen').clientWidth, sh = $('screen').clientHeight, m = Math.min(sw, sh) * 0.04;
+  const ew = el.offsetWidth / sw, eh = el.offsetHeight / sh, mx = m / sw, my = m / sh, p = b.dataset.p;
   wmLive(() => {
-    wm.x = p === 'c' ? 0.5 : p.includes('l') ? mx + w / 2 : 1 - mx - w / 2;
-    wm.y = p === 'c' ? 0.5 : p.includes('t') ? my + h / 2 : 1 - my - h / 2;
+    w.x = p === 'c' ? 0.5 : p.includes('l') ? mx + ew / 2 : 1 - mx - ew / 2;
+    w.y = p === 'c' ? 0.5 : p.includes('t') ? my + eh / 2 : 1 - my - eh / 2;
   }); wmEnd();
 });
 let wmDrag = null;
-$('wmEl').addEventListener('pointerdown', e => {
-  if (e.button !== 0) return;
+$('wmLayer').addEventListener('pointerdown', e => {
+  const el = e.target.closest('.wmEl');
+  if (!el || e.button !== 0) return;
   e.stopPropagation();
-  const r = $('screen').getBoundingClientRect();
-  wmDrag = { ox: (e.clientX - r.left) / r.width - wm.x, oy: (e.clientY - r.top) / r.height - wm.y };
-  $('wmEl').setPointerCapture(e.pointerId);
+  const w = wms.find(x => x.id === el.dataset.id), r = $('screen').getBoundingClientRect();
+  wmSel = w.id; drawWmPanel();
+  wmDrag = { w, el, ox: (e.clientX - r.left) / r.width - w.x, oy: (e.clientY - r.top) / r.height - w.y };
+  el.setPointerCapture(e.pointerId);
 });
-$('wmEl').addEventListener('pointermove', e => {
+$('wmLayer').addEventListener('pointermove', e => {
   if (!wmDrag) return;
-  const r = $('screen').getBoundingClientRect();
-  wmLive(() => { wm.x = Math.min(Math.max((e.clientX - r.left) / r.width - wmDrag.ox, 0), 1); wm.y = Math.min(Math.max((e.clientY - r.top) / r.height - wmDrag.oy, 0), 1); });
+  const r = $('screen').getBoundingClientRect(), w = wmDrag.w;
+  wmLive(() => { w.x = Math.min(Math.max((e.clientX - r.left) / r.width - wmDrag.ox, 0), 1); w.y = Math.min(Math.max((e.clientY - r.top) / r.height - wmDrag.oy, 0), 1); });
 });
-$('wmEl').addEventListener('pointerup', () => { if (wmDrag) { wmDrag = null; wmEnd(); } });
+$('wmLayer').addEventListener('pointerup', () => { if (wmDrag) { wmDrag = null; wmEnd(); } });
 new ResizeObserver(() => drawWm()).observe($('screen'));
 
 const inMain = () => clips.length && (T < mainLen() - 1e-6 || mainLen() >= total() - 1e-6);
@@ -2301,8 +2362,9 @@ $('pDel').onclick = async () => {
   clips = p.clips.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(media[c.m].image && c.o - c.i < 0.1 ? c.i + PHOTO_LEN : c.o, media[c.m].duration), s: c.s || 1, c: c.c || null }));
   tracks = (p.tracks || []).map(t => t.filter(c => media[c.m]).map(c => ({ k: uid(), m: c.m, i: c.i, o: Math.min(c.o, media[c.m].duration), s: c.s || 1, c: c.c || null, t: c.t || 0 }))).filter(t => t.length);
   texts = (p.texts || []).map(r => r.map(x => ({ k: uid(), ...x }))).filter(r => r.length);
-  wm = { ...wm, ...(p.wm || {}) };
-  if (wm.img) wmUrl = `/watermarks/${wm.img}?v=${Date.now()}`;
+  wms = (p.wms && p.wms.length ? p.wms : p.wm ? [{ ...p.wm, id: uid() }] : []).map(w => ({ ...WM0, ...w, id: w.id || uid() }));  // 예전 단일 워터마크도
+  wmSel = wms.length ? wms[0].id : null;
+  drawWmPanel();
   ratio = p.ratio || 'auto';
   subs = { ...subs, ...(p.subs || {}) };
   setVoice({ voice: p.voice ? { ...p.voice, url: '/voices/' + p.voice.file } : null, mute: !!p.mute });
