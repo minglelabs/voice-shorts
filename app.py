@@ -845,7 +845,8 @@ def put_subs(pid: str, req: SubsReq):
         d = req.model_dump()
         d["langs"] = _clean_langs(d["src"], d["langs"])
         d["cues"] = [{"s": round(float(c["s"]), 3), "e": round(float(c["e"]), 3),
-                      "t": {k: str(v)[:300] for k, v in (c.get("t") or {}).items() if k in LANGS}}
+                      "t": {k: str(v)[:300] for k, v in (c.get("t") or {}).items() if k in LANGS},
+                      **({"g": int(c["g"])} if isinstance(c.get("g"), int) else {})}
                      for c in d["cues"] if float(c["e"]) > float(c["s"])]
         d["y"], d["size"] = min(max(d["y"], 0.05), 0.95), min(max(d["size"], 0.4), 2.5)
         p["subs"] = d
@@ -1001,51 +1002,98 @@ def _chat_local(system, user, json_mode=True, temperature=0.2):
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
-def _translate(lines, src, tgt, on_progress=None, st=None):
-    """자막 줄들을 번역. 전체 대본을 맥락으로 주고, 줄 수와 순서는 그대로."""
+SENT_END = re.compile(r"([.?!…~]|요|다|죠|까|네|어|야|지)[\"')\]]*$")
+
+
+def _sentences(cues, src):
+    """자막 조각들을 문장 단위로 묶음 → [[조각 번호, ...], ...]. 자막을 만들 때 기록한 문장 번호(g)가 있으면 그대로,
+    없으면 문장 끝 말투·쉼(0.8초 이상)으로 나눔. 한 문장은 최대 6조각."""
+    groups, cur = [], []
+    for i, c in enumerate(cues):
+        cur.append(i)
+        nxt = cues[i + 1] if i + 1 < len(cues) else None
+        if "g" in c and nxt is not None and "g" in nxt:
+            end = nxt["g"] != c["g"]
+        else:
+            end = nxt is None or nxt["s"] - c["e"] > 0.8 or bool(SENT_END.search((c["t"].get(src) or "").strip()))
+        if end or len(cur) >= 6:
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _split_by_time(text, secs, lang):
+    """번역문을 조각 길이(초)에 비례해 n 조각으로 나눔 (모델 답이 이상할 때 대비). 중·일은 글자, 나머지는 단어 단위."""
+    n = len(secs)
+    units, sep = (list(text.replace(" ", "")), "") if lang in ("zh", "ja") else (text.split(), " ")
+    if n == 1 or len(units) <= 1:
+        return [text] + [""] * (n - 1)
+    total, out, i = sum(secs) or n, [], 0
+    acc = 0.0
+    for k, s in enumerate(secs):
+        acc += s
+        j = len(units) if k == n - 1 else max(i + 1, min(len(units) - (n - 1 - k), round(len(units) * acc / total)))
+        out.append(sep.join(units[i:j]))
+        i = j
+    return out
+
+
+def _translate_sentences(cues, groups, src, tgt, on_progress=None, st=None):
+    """문장 전체를 먼저 번역한 뒤, 그 번역을 원래 조각 수만큼 시간에 맞춰 나눠 배치 (어순이 달라도 자연스럽게 읽히게).
+    반환: 조각마다 번역문."""
     _ready(st)
     if st is not None:
         st.update(status="translate", lang=tgt)
-    script = "\n".join(lines)
-    out, B = [], 25
-    for i in range(0, len(lines), B):
-        batch = lines[i:i + B]
+    src_text = lambda i: (cues[i]["t"].get(src) or "").strip()
+    script = "\n".join(" ".join(src_text(i) for i in g) for g in groups)
+    out = [""] * len(cues)
+    B = 12
+    for b0 in range(0, len(groups), B):
+        batch = groups[b0:b0 + B]
+        items = [{"text": " ".join(src_text(i) for i in g), "n": len(g),
+                  "secs": [round(cues[i]["e"] - cues[i]["s"], 2) for i in g]} for g in batch]
         system = (f"You are a native-level subtitle localizer for short-form videos (YouTube Shorts / TikTok), "
                   f"translating from {LANGS[src]} to {LANGS[tgt]}. " + TR_GUIDE +
-                  "The speech was split into subtitle lines; one line is on screen while the speaker says it. "
-                  "A sentence may continue across several lines, so read the whole script first and translate each line "
-                  "so that it matches what is being said at that moment and the lines read naturally in sequence. "
-                  "Use natural, casual spoken style that native speakers use in short-form videos, not stiff literal translation. "
-                  "Keep each line short (one subtitle line). Fix obvious speech-recognition typos using context. "
-                  "Output exactly one translated line per input line, in the same order; never merge, split, skip or add lines. "
+                  "You get the whole transcript for context, then a list of sentences. Each sentence was shown on screen "
+                  "as n consecutive subtitle pieces lasting secs seconds each. For each sentence: first translate the WHOLE sentence "
+                  "naturally as one sentence (never piece by piece; word order may change completely, e.g. Korean vs English). "
+                  "Then split YOUR translation into exactly n pieces in reading order, each roughly proportional to its secs, "
+                  "breaking at natural reading points. A piece does not need to match the meaning of the original piece at that time; "
+                  "it only needs to read well in sequence. Every piece must be non-empty when the translation has enough words. "
+                  "Fix obvious speech-recognition typos using context. "
                   f"Write only in {LANGS[tgt]}. "
-                  'Reply with JSON only: {"t": ["...", "..."]} containing exactly ' + str(len(batch)) + " strings.")
-        user = f"Whole script for context:\n{script}\n\nTranslate these {len(batch)} lines:\n" + json.dumps(batch, ensure_ascii=False)
+                  'Reply with JSON only: {"s": [{"full": "...", "pieces": ["...", ...]}, ...]} with exactly '
+                  f"{len(items)} items in the same order.")
+        user = f"Whole transcript:\n{script}\n\nSentences:\n" + json.dumps(items, ensure_ascii=False)
         res = None
         for _ in range(2):
             try:
-                t = _json_obj(_chat(system, user))["t"]
-                if isinstance(t, list) and len(t) == len(batch):
-                    res = [str(x).strip() for x in t]
+                r = _json_obj(_chat(system, user))["s"]
+                if isinstance(r, list) and len(r) == len(items):
+                    res = r
                     break
             except Exception:
                 pass
-        if res is None:  # 줄 수가 안 맞으면 한 줄씩
-            res = []
-            for line in batch:
-                t = _chat(f"Translate the {LANGS[src]} subtitle line into natural {LANGS[tgt]}. Reply with the translation only, one line.",
-                          f"Context:\n{script}\n\nLine: {line}", json_mode=False)
-                res.append(t.splitlines()[0].strip() if t else "")
-        out += res
+        if res is None:
+            raise RuntimeError("번역 결과를 읽지 못했어요. 다시 해 주세요")
+        for g, it, r in zip(batch, items, res):
+            full = str(r.get("full") or "").strip()
+            pieces = [str(x).strip() for x in (r.get("pieces") or [])]
+            if len(pieces) != it["n"] or (full and not all(pieces[:min(len(full.split()), it["n"])])):
+                pieces = _split_by_time(full or " ".join(pieces), it["secs"], tgt)  # 조각 수가 안 맞으면 시간 비례로
+            for i, t in zip(g, pieces):
+                out[i] = t
         if on_progress:
-            on_progress(len(out) / len(lines))
+            on_progress(min(1.0, (b0 + len(batch)) / len(groups)))
     return out
 
 
 def _translate_cues(st, cues, src, langs):
-    lines = [c["t"].get(src, "") for c in cues]
+    groups = _sentences(cues, src)
     for n, lang in enumerate(langs):
-        tr = _translate(lines, src, lang, lambda f: st.update(progress=(n + f) / len(langs)), st)
+        tr = _translate_sentences(cues, groups, src, lang, lambda f: st.update(progress=(n + f) / len(langs)), st)
         for c, t in zip(cues, tr):
             c["t"][lang] = t
 
@@ -1078,7 +1126,7 @@ def _make_subs(pid, st, req, clips):
         for i, ph in enumerate(phrases):
             nxt = phrases[i + 1]["start"] if i + 1 < len(phrases) else None
             end = nxt if nxt is not None and nxt - ph["end"] < 0.8 else ph["end"] + 0.4
-            cues.append({"s": round(ph["start"] + off, 3), "e": round(end + off, 3), "t": {req.src: ph["text"]}})
+            cues.append({"s": round(ph["start"] + off, 3), "e": round(end + off, 3), "t": {req.src: ph["text"]}, "g": ph.get("sent")})
         cues = [c for c in cues if c["e"] > 0]
         langs = _clean_langs(req.src, req.langs)
         _save_cues(pid, cues, req.src, langs)  # 인식 결과는 번역 전에도 먼저 저장
