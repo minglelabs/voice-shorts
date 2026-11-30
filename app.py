@@ -757,7 +757,8 @@ def detach_media(pid: str, mid: str):
 
 # ---------- 음성 트랙 · 자막 ----------
 LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
-SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0}
+SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short"}
+SEGS = ("short", "medium", "long")  # 자막 한 덩어리 길이: 숏폼 / 보통 / 롱폼
 # 번역: OpenAI 호환 로컬 서버 (기본 = qwen-start 로 띄우는 Qwen3.8-27B llama-server)
 LLM_URL = os.environ.get("VOICE_SHORTS_LLM_URL", "http://127.0.0.1:11435/v1").rstrip("/")
 LLM_MODEL = os.environ.get("VOICE_SHORTS_LLM_MODEL", "qwen3.8-27b-local")
@@ -787,6 +788,7 @@ class SubsReq(BaseModel):
     on: bool = True
     y: float = 0.72
     size: float = 1.0
+    seg: str = "short"
 
 
 class MakeSubs(BaseModel):
@@ -969,6 +971,7 @@ def put_subs(pid: str, req: SubsReq):
                       **({"g": int(c["g"])} if isinstance(c.get("g"), int) else {})}
                      for c in d["cues"] if float(c["e"]) > float(c["s"])]
         d["y"], d["size"] = min(max(d["y"], 0.05), 0.95), min(max(d["size"], 0.4), 2.5)
+        d["seg"] = d["seg"] if d["seg"] in SEGS else "short"
         p["subs"] = d
         _psave(p)
     return {"ok": True}
@@ -1241,7 +1244,7 @@ def _make_subs(pid, st, req, clips):
         words = make_short.transcribe(audio, on_progress=lambda f: st.update(progress=f), language=req.src)
         if not words:
             raise RuntimeError("말소리를 찾지 못했어요")
-        phrases = make_short.group_words(words, _OneLine(max(6, req.maxc)))
+        phrases = make_short.group_words(words, _OneLine(min(max(6, req.maxc), 90)))
         cues = []
         for i, ph in enumerate(phrases):
             nxt = phrases[i + 1]["start"] if i + 1 < len(phrases) else None
@@ -1477,9 +1480,12 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
             if not t:
                 continue
             name, path = fonts[lang]
-            w = ImageFont.truetype(str(path), fs).getlength(t)
-            f = int(fs * maxw / w) if w > maxw else fs
-            parts.append(f"{{\\fn{name}\\fs{f}\\bord{max(2, round(f * 0.08))}}}{t}")
+            f = fs  # 화면 폭을 넘으면 최대 2줄로 고르게 나누고, 그래도 넘치면 글자를 줄임
+            lines = wrap_balanced(t, ImageFont.truetype(str(path), f), maxw)
+            while len(lines) > 2 and f > 12:
+                f = int(f * 0.9)
+                lines = wrap_balanced(t, ImageFont.truetype(str(path), f), maxw)
+            parts.append(f"{{\\fn{name}\\fs{f}\\bord{max(2, round(f * 0.08))}}}" + "\\N".join(lines))
         if parts:
             events.append(f"Dialogue: 0,{make_short.ass_time(c['s'])},{make_short.ass_time(c['e'])},Sub,,0,0,0,,"
                           f"{{\\an5\\pos({W // 2},{round(subs['y'] * H)})}}" + "\\N".join(parts))
