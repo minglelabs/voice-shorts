@@ -337,7 +337,10 @@
         <div class="chips" id="sSeg"><button class="chip" data-g="short">짧게 · 숏폼</button><button class="chip" data-g="medium">보통</button><button class="chip" data-g="long">길게 · 롱폼</button></div>
         <label><input type="checkbox" id="sOn" checked> 자막 보이기 · 내보내기에 넣기</label>
         <label><input type="checkbox" id="sSrcOn" checked> 원문 줄 보이기 (끄면 번역만)</label>
-        <label>위치 <input id="sY" type="range" min="5" max="95"></label>
+        <div class="muted" id="sPosHint">위치: 화면에서 자막을 끌거나 슬라이더로 (지금 보이는 자막만 · 안 보이면 기본값)</div>
+        <label>세로 <input id="sY" type="range" min="5" max="95"></label>
+        <label>가로 <input id="sX" type="range" min="5" max="95"></label>
+        <button class="sbtn" id="sPosAll" title="지금 자막 위치를 모든 자막의 위치로">이 위치를 모든 자막에</button>
         <label>크기 <input id="sSize" type="range" min="40" max="250"></label>
       </div>
       <div class="muted" id="cueHead"></div>
@@ -1272,7 +1275,7 @@ $('screen').addEventListener('pointerdown', e => {
   const tx = allTexts().filter(x => sels.has(x.k) && vis.has(x.k)).map(x => [x, x.x, x.y]);
   const wm = wms.filter(w => pwm.has(w.id) && wmShows(w)).map(w => [w, w.x, w.y]);
   pdrag = { sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, moved: false, snap: snapshot(), tx, wm, kind, id, mod,
-            sub: psub && document.querySelector('#subov .blk') ? subs.y : null };
+            sub: psub && document.querySelector('#subov .blk') && curCue() ? (c => [c, c.x != null ? c.x : 0.5, c.y != null ? c.y : subs.y])(curCue()) : null };
   pdrag.single = tx.length + wm.length + (pdrag.sub !== null ? 1 : 0) === 1;
   $('screen').setPointerCapture(e.pointerId);
 }, true);
@@ -1288,7 +1291,7 @@ $('screen').addEventListener('pointermove', e => {
   }
   const cl = (v, a = 0, b = 1) => Math.min(Math.max(v, a), b);
   for (const [o, x0, y0] of [...pdrag.tx, ...pdrag.wm]) { o.x = cl(x0 + dx); o.y = cl(y0 + dy); }
-  if (pdrag.sub !== null) subs.y = cl(pdrag.sub + dy, 0.05, 0.95);
+  if (pdrag.sub !== null) { const [c, x0, y0] = pdrag.sub; c.x = cl(x0 + dx, 0.05, 0.95); c.y = cl(y0 + dy, 0.05, 0.95); drawSubPos(); }
   drawTexts(); drawWm(); drawSub(true); drawPSel();
 });
 $('screen').addEventListener('pointerup', () => {
@@ -1304,7 +1307,7 @@ $('screen').addEventListener('pointerup', () => {
   }
   if (d.snap !== snapshot()) { undoStack.push(d.snap); redoStack = []; }
   saveSoon();
-  if (d.sub !== null) { saveSubs(); drawLangs(); }
+  if (d.sub !== null) saveSubs();
   render(); drawPSel();
 });
 new ResizeObserver(() => drawWm()).observe($('screen'));
@@ -2183,7 +2186,7 @@ function drawLangs() {
   });
   document.querySelectorAll('#sSeg .chip').forEach(b => b.classList.toggle('on', b.dataset.g === (subs.seg || 'short')));
   $('sOn').checked = subs.on;
-  $('sSrcOn').checked = subs.show_src !== false; $('sY').value = Math.round(subs.y * 100); $('sSize').value = Math.round(subs.size * 100);
+  $('sSrcOn').checked = subs.show_src !== false; drawSubPos(); $('sSize').value = Math.round(subs.size * 100);
 }
 $('sSrc').onchange = () => { subs.src = $('sSrc').value; subs.langs = subs.langs.filter(l => l !== subs.src); drawLangs(); saveSubs(); };
 document.querySelectorAll('#sLangs .chip').forEach(b => b.onclick = () => {
@@ -2196,7 +2199,20 @@ document.querySelectorAll('#sLangs .chip').forEach(b => b.onclick = () => {
 });
 $('sSrcOn').onchange = () => { subs.show_src = $('sSrcOn').checked; drawSub(true); saveSubs(); };
 $('sOn').onchange = () => { subs.on = $('sOn').checked; drawSub(); saveSubs(); };
-$('sY').oninput = () => { subs.y = $('sY').value / 100; drawSub(); };
+function curCue() { const i = subs.on ? cueAt(T) : -1; return i >= 0 ? subs.cues[i] : null; }
+function drawSubPos() {  // 슬라이더 = 지금 보이는 자막의 위치 (없으면 기본 위치)
+  const c = curCue();
+  $('sY').value = Math.round((c && c.y != null ? c.y : subs.y) * 100);
+  $('sX').value = Math.round((c && c.x != null ? c.x : 0.5) * 100);
+}
+$('sY').oninput = () => { const c = curCue(); if (c) c.y = $('sY').value / 100; else subs.y = $('sY').value / 100; drawSub(true); };
+$('sX').oninput = () => { const c = curCue(); if (c) c.x = $('sX').value / 100; drawSub(true); };
+$('sX').onchange = () => saveSubs();
+$('sPosAll').onclick = () => {
+  const c = curCue(), x = c && c.x != null ? c.x : 0.5, y = c && c.y != null ? c.y : subs.y;
+  subs.y = y; subs.cues.forEach(q => { q.x = x; q.y = y; });
+  drawSub(true); saveSubs(); toast(`자막 ${subs.cues.length}개를 같은 위치로`);
+};
 $('sSize').oninput = () => { subs.size = $('sSize').value / 100; drawSub(); };
 $('sY').onchange = $('sSize').onchange = () => saveSubs();
 let subTimer;
@@ -2308,7 +2324,7 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
   const c = subs.cues[i], [cw, ch] = canvasWH(), sc = $('screen').clientWidth / cw;
   const base = Math.min(cw, ch) * 0.068 * subs.size * sc;
   const blk = document.createElement('div');
-  blk.className = 'blk'; blk.style.top = subs.y * 100 + '%';
+  blk.className = 'blk'; blk.style.top = (c.y != null ? c.y : subs.y) * 100 + '%';
   [...(subs.show_src === false ? [] : [subs.src]), ...subs.langs].forEach((l, j) => {
     const t = (c.t[l] || '').trim();
     if (!t) return;
@@ -2329,6 +2345,11 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
       e.style.fontSize = fs * 0.9 + 'px'; e.style.webkitTextStroke = `${Math.max(2, fs * 0.9 * 0.16)}px #000`;
     }
   });
+  // 가로 위치: 가장 넓은 줄이 화면 밖으로 안 나가게 (내보내기와 같게)
+  const sw = $('screen').clientWidth, w = Math.max(...[...blk.querySelectorAll('.ln')].map(e => e.offsetWidth), 0);
+  const cx = w < sw ? Math.min(Math.max((c.x != null ? c.x : 0.5) * sw, w / 2), sw - w / 2) : sw / 2;
+  blk.style.transform = `translate(${cx - sw / 2}px, -50%)`;
+  if (!pdrag && document.activeElement !== $('sY') && document.activeElement !== $('sX')) drawSubPos();
 }
 new ResizeObserver(() => drawSub(true)).observe($('screen'));
 

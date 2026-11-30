@@ -970,7 +970,8 @@ def put_subs(pid: str, req: SubsReq):
         d["langs"] = _clean_langs(d["src"], d["langs"])
         d["cues"] = [{"s": round(float(c["s"]), 3), "e": round(float(c["e"]), 3),
                       "t": {k: str(v)[:300] for k, v in (c.get("t") or {}).items() if k in LANGS},
-                      **({"g": int(c["g"])} if isinstance(c.get("g"), int) else {})}
+                      **({"g": int(c["g"])} if isinstance(c.get("g"), int) else {}),
+                      **{k: min(max(float(c[k]), 0.0), 1.0) for k in ("x", "y") if isinstance(c.get(k), (int, float))}}
                      for c in d["cues"] if float(c["e"]) > float(c["s"])]
         d["y"], d["size"] = min(max(d["y"], 0.05), 0.95), min(max(d["size"], 0.4), 2.5)
         d["seg"] = d["seg"] if d["seg"] in SEGS else "short"
@@ -1485,7 +1486,7 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
         events.append(f"Dialogue: 99,0:00:00.00,99:59:59.00,Txt,,0,0,0,,"
                       f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{max(1, round(fs * 0.06))}\\alpha&H{a}&}}{t}")
     for c in (subs["cues"] if use_subs else []):
-        parts = []
+        parts, widest = [], 0
         for lang, fs in zip(order, sizes):
             t = (c["t"].get(lang) or "").replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/").strip()
             if not t:
@@ -1496,10 +1497,15 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
             while len(lines) > 2 and f > 12:
                 f = int(f * 0.9)
                 lines = wrap_balanced(t, ImageFont.truetype(str(path), f), maxw)
+            font = ImageFont.truetype(str(path), f)
+            widest = max([widest] + [font.getlength(l) for l in lines])
             parts.append(f"{{\\fn{name}\\fs{f}\\bord{max(2, round(f * 0.08))}}}" + "\\N".join(lines))
-        if parts:
+        if parts:  # 자막마다 위치(x, y)를 따로 정할 수 있음 (없으면 전체 기본 위치). 화면 밖으로 안 나가게
+            half = widest / 2 + 4
+            x = round(min(max(c.get("x", 0.5) * W, half), W - half)) if half * 2 < W else W // 2
+            y = round(c.get("y", subs["y"]) * H)
             events.append(f"Dialogue: 0,{make_short.ass_time(c['s'])},{make_short.ass_time(c['e'])},Sub,,0,0,0,,"
-                          f"{{\\an5\\pos({W // 2},{round(subs['y'] * H)})}}" + "\\N".join(parts))
+                          f"{{\\an5\\pos({x},{y})}}" + "\\N".join(parts))
     out.write_text(f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
