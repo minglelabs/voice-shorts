@@ -38,8 +38,9 @@ MEDIA = DATA / "media"  # 편집기에 올린 영상
 CACHE = DATA / "cache"  # 타임라인용 썸네일 띠/파형 이미지
 EXPORTS = DATA / "exports"  # 편집기에서 내보낸 영상
 VOICES = DATA / "voices"  # 편집기 프로젝트에 넣은 음성(내레이션)
+WMARKS = DATA / "watermarks"  # 프로젝트별 워터마크 이미지
 PROJECTS = DATA / "projects"  # 편집기 프로젝트 (프로젝트마다 타임라인 하나 + 담아 둔 영상)
-for _d in (MEDIA, CACHE, EXPORTS, PROJECTS, VOICES):
+for _d in (MEDIA, CACHE, EXPORTS, PROJECTS, VOICES, WMARKS):
     _d.mkdir(parents=True, exist_ok=True)
 SAVED = ("id", "name", "duration", "created", "status", "task", "error", "phrases", "rev", "thumb", "version", "trim")
 SIZE = 92
@@ -451,7 +452,19 @@ class Text(BaseModel):  # 화면 위 글자 (텍스트 트랙)
     tr: dict[str, str] = {}  # 언어 → 번역문
 
 
+class Watermark(BaseModel):  # 영상 전체에 계속 보이는 워터마크
+    on: bool = False
+    type: str = "text"  # text | image
+    text: str = ""
+    img: str | None = None  # WMARKS 안 파일 이름
+    x: float = 0.85  # 가운데 위치 (화면 대비 0~1)
+    y: float = 0.06
+    size: float = 1.0  # 글자: 짧은 변의 4.5%, 이미지: 화면 폭의 22%
+    opacity: float = 0.7
+
+
 class Project(BaseModel):
+    wm: Watermark | None = None
     texts: list[list[Text]] = []  # 텍스트 트랙들 (아래 → 위, 영상들보다 위에 보임)
     clips: list[Clip]  # 메인 트랙 (순서대로 이어 붙임)
     tracks: list[list[Clip]] = []  # 위 트랙들 (아래 → 위 순서, 위 트랙이 화면 위에 올라옴)
@@ -646,7 +659,7 @@ def put_project(pid: str, req: Project):
         p = _pload(pid)
         d = req.model_dump()
         p.update(clips=d["clips"], tracks=[t for t in d["tracks"] if t], texts=[t for t in d["texts"] if t],
-                 ratio=d["ratio"], size=d["size"])
+                 ratio=d["ratio"], size=d["size"], wm=d["wm"])
         used = [c["m"] for c in d["clips"]] + [c["m"] for t in d["tracks"] for c in t]
         p["media"] += [m for m in dict.fromkeys(used) if m not in p["media"] and m != BLACK]
         _psave(p)
@@ -809,6 +822,21 @@ def upload_voice(pid: str, file: UploadFile):
                       "offset": 0.0, "vol": 1.0}
         _psave(p)
     return {"voice": _voice_out(p), "mute": p.get("mute", False)}
+
+
+@app.post("/api/projects/{pid}/watermark")
+def upload_watermark(pid: str, file: UploadFile):
+    """워터마크 이미지 (투명 배경 유지, 회전 반영해 PNG 로 저장)."""
+    _pload(pid)
+    from PIL import Image, ImageOps
+    try:
+        im = ImageOps.exif_transpose(Image.open(file.file)).convert("RGBA")
+    except Exception:
+        raise HTTPException(400, "이미지 파일이 아니에요")
+    im.thumbnail((1600, 1600))
+    name = f"{pid}.png"
+    im.save(WMARKS / name)
+    return {"img": name, "url": f"/watermarks/{name}?v={int(time.time())}", "w": im.width, "h": im.height}
 
 
 @app.patch("/api/projects/{pid}/voice")
@@ -1304,7 +1332,7 @@ def wrap_balanced(line, font, maxw):
     return pack(hi)
 
 
-def _write_ass(subs, W, H, out, texts=()):
+def _write_ass(subs, W, H, out, texts=(), wm=None):
     """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
     use_subs = subs["on"] and subs["cues"]
     order = [subs["src"], *subs["langs"]]
@@ -1341,6 +1369,15 @@ def _write_ass(subs, W, H, out, texts=()):
         bord = round(fs * 0.25) if tx.box else max(2, round(fs * 0.06))
         events.append(f"Dialogue: {lane + 1},{make_short.ass_time(tx.t)},{make_short.ass_time(tx.t + tx.d)},{style},,0,0,0,,"
                       f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{bord}\\1c{_ass_color(tx.color)}}}{body}")
+    if wm and wm.on and wm.type == "text" and wm.text.strip():  # 글자 워터마크: 영상 내내, 맨 위
+        fs = max(8, round(min(W, H) * 0.045 * min(max(wm.size, 0.2), 5)))
+        t = wm.text.strip().replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/")
+        half = ImageFont.truetype(str(tpath), fs).getlength(t) / 2 + fs * 0.1
+        x = round(min(max(wm.x * W, half), W - half)) if half * 2 < W else W // 2
+        y = round(min(max(wm.y * H, fs * 0.7), H - fs * 0.7))
+        a = f"{round((1 - min(max(wm.opacity, 0.05), 1)) * 255):02X}"
+        events.append(f"Dialogue: 99,0:00:00.00,99:59:59.00,Txt,,0,0,0,,"
+                      f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{max(1, round(fs * 0.06))}\\alpha&H{a}&}}{t}")
     for c in (subs["cues"] if use_subs else []):
         parts = []
         for lang, fs in zip(order, sizes):
@@ -1422,7 +1459,7 @@ def _voice_chain(n, voice):
     return f"[{n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={voice.get('vol', 1.0):.3f},{shift}[nv]"
 
 
-def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_total=0.0):
+def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_total=0.0, wm_img=None):
     """메인 트랙을 이어 붙이고(크롭 후 화면 비율이 다르면 검정 여백), 위 트랙 클립들을 그 시각에 겹쳐 올린 W×H 30fps mp4.
     소리는 모든 트랙 + 음성 트랙을 섞고, 자막을 구움. ovs: [(path, info, a, b, sp, crop, t0)] 아래 트랙부터."""
     FPS = make_short.FPS
@@ -1457,7 +1494,13 @@ def _export(st, clips, out, W, H, voice=None, mute=False, ass=None, ovs=(), min_
             graph += (f";[{vi}:a:0]asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
                       f"adelay={int(t0 * 1000)}:all=1[oa{j}]")
             mix.append(f"[oa{j}]")
-    graph += f";[{base}]format=yuv420p" + (f",subtitles=filename={ass}" if ass else "") + "[v]"
+    graph += f";[{base}]format=yuv420p" + (f",subtitles=filename={ass}" if ass else "") + ("[vs]" if wm_img else "[v]")
+    if wm_img:  # 이미지 워터마크: 맨 위에 영상 내내 (path, x, y, w, 불투명도)
+        path, x, y, w, op = wm_img
+        args += ["-loop", "1", "-i", str(path)]
+        graph += (f";[{n}:v]scale={w}:-2,format=rgba,colorchannelmixer=aa={op:.3f}[wm]"
+                  f";[vs][wm]overlay=x={x}:y={y}:shortest=1,format=yuv420p[v]")
+        n += 1
     clip_audio = "[a0]"
     if mix:
         graph += f";[a0]{''.join(mix)}amix=inputs={1 + len(mix)}:duration=first:normalize=0[am]"
@@ -1514,12 +1557,21 @@ def start_export(pid: str, p: Project):
     W, H = _canvas(p)
     subs = _subs(saved)
     ass = None
-    if (subs["on"] and subs["cues"]) or texts:
+    wm, wm_img = p.wm, None
+    if wm and wm.on and wm.type == "image" and wm.img and (WMARKS / wm.img).exists():
+        from PIL import Image
+        iw, ih = Image.open(WMARKS / wm.img).size
+        w = max(2, round(W * 0.22 * min(max(wm.size, 0.1), 5)) // 2 * 2)
+        h = round(w * ih / iw)
+        x = round(min(max(wm.x * W - w / 2, 0), max(W - w, 0)))
+        y = round(min(max(wm.y * H - h / 2, 0), max(H - h, 0)))
+        wm_img = (WMARKS / wm.img, x, y, w, min(max(wm.opacity, 0.05), 1))
+    if (subs["on"] and subs["cues"]) or texts or (wm and wm.on and wm.type == "text" and wm.text.strip()):
         ass = CACHE / f"subs_{pid}.ass"
-        _write_ass(subs, W, H, ass, texts)
+        _write_ass(subs, W, H, ass, texts, wm)
     st.update(status="running", progress=0.0, url=None, error=None)
     threading.Thread(target=_export, args=(st, clips, out, W, H, saved.get("voice"), saved.get("mute", False), ass, ovs,
-                                                   max([tx.t + tx.d for _, tx in texts], default=0.0)),
+                                                   max([tx.t + tx.d for _, tx in texts], default=0.0), wm_img),
                      daemon=True).start()
     return {"ok": True}
 
@@ -1533,6 +1585,7 @@ app.mount("/jobs", StaticFiles(directory=JOBS), name="jobs")
 app.mount("/media", StaticFiles(directory=MEDIA), name="media")
 app.mount("/exports", StaticFiles(directory=EXPORTS), name="exports")
 app.mount("/voices", StaticFiles(directory=VOICES), name="voices")
+app.mount("/watermarks", StaticFiles(directory=WMARKS), name="watermarks")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)
