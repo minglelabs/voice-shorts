@@ -448,6 +448,7 @@ class Text(BaseModel):  # 화면 위 글자 (텍스트 트랙)
     size: float = 1.0  # 1 = 짧은 변의 8%
     color: str = "#ffffff"
     box: bool = False  # 검정 반투명 배경
+    hs: bool = False  # 원문 숨기기 (번역 줄만)
     tl: list[str] = []  # 아래에 붙일 번역 언어
     tr: dict[str, str] = {}  # 언어 → 번역문
 
@@ -757,7 +758,7 @@ def detach_media(pid: str, mid: str):
 
 # ---------- 음성 트랙 · 자막 ----------
 LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
-SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short"}
+SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short", "show_src": True}
 SEGS = ("short", "medium", "long")  # 자막 한 덩어리 길이: 숏폼 / 보통 / 롱폼
 # 번역: OpenAI 호환 로컬 서버 (기본 = qwen-start 로 띄우는 Qwen3.8-27B llama-server)
 LLM_URL = os.environ.get("VOICE_SHORTS_LLM_URL", "http://127.0.0.1:11435/v1").rstrip("/")
@@ -789,6 +790,7 @@ class SubsReq(BaseModel):
     y: float = 0.72
     size: float = 1.0
     seg: str = "short"
+    show_src: bool = True  # 원문 줄 보이기 (끄면 번역만)
 
 
 class MakeSubs(BaseModel):
@@ -1386,10 +1388,15 @@ def _font_for(lang):
     return ImageFont.truetype(str(path), 20).getname()[0], path
 
 
+def sub_order(subs):
+    """화면에 보일 언어 순서: 원문(끄지 않았으면) → 번역들."""
+    return ([subs["src"]] if subs.get("show_src", True) else []) + list(subs["langs"])
+
+
 def sub_sizes(subs, W, H):
-    """언어별 글자 크기(px): 첫 줄(원문) 기준, 번역 줄은 0.78배."""
+    """언어별 글자 크기(px): 첫 줄 기준(원문을 끄면 첫 번역), 나머지는 0.78배."""
     base = min(W, H) * 0.068 * subs["size"]
-    return [round(base if i == 0 else base * 0.78) for i in range(1 + len(subs["langs"]))]
+    return [round(base if i == 0 else base * 0.78) for i in range(len(sub_order(subs)))]
 
 
 def _ass_color(hexc):
@@ -1430,7 +1437,8 @@ def wrap_balanced(line, font, maxw):
 def _write_ass(subs, W, H, out, texts=(), wms=()):
     """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
     use_subs = subs["on"] and subs["cues"]
-    order = [subs["src"], *subs["langs"]]
+    order = sub_order(subs) or [subs["src"]]
+    use_subs = use_subs and bool(sub_order(subs))
     fonts = {l: _font_for(l) for l in order}
     sizes = sub_sizes(subs, W, H)
     maxw = W * 0.92
@@ -1448,15 +1456,18 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
         fs = max(8, round(min(W, H) * 0.08 * min(max(tx.size, 0.2), 5)))
         maxw = W * 0.9 - (fs * 0.7 if tx.box else 0)
         widest[0] = 0
-        body = esc(tx.text, tpath, fs, maxw) if tx.text.strip() else ""
-        if not body:
-            continue
-        for lang in tx.tl:  # 번역 줄: 작게, 언어에 맞는 글꼴
-            tfs = round(fs * 0.62)
+        parts = []
+        if not tx.hs and tx.text.strip():
+            parts.append(esc(tx.text, tpath, fs, maxw))
+        for lang in tx.tl:  # 번역 줄: 작게(원문을 숨기면 첫 번역은 원문 크기), 언어에 맞는 글꼴
+            tfs = fs if tx.hs and not parts else round(fs * 0.62)
             name, path = _font_for(lang) if lang in LANGS else (None, None)
             t = esc(tx.tr.get(lang, ""), path, tfs, maxw) if name and tx.tr.get(lang, "").strip() else ""
             if t:
-                body += f"\\N{{\\fn{name}\\fs{tfs}}}" + t.replace("\\N", f"\\N{{\\fs{tfs}}}")
+                parts.append(f"{{\\fn{name}\\fs{tfs}}}" + t.replace("\\N", f"\\N{{\\fs{tfs}}}"))
+        if not parts:
+            continue
+        body = "\\N".join(parts)
         half = widest[0] / 2 + (fs * 0.35 if tx.box else fs * 0.06)  # 글자 덩어리가 화면 밖으로 안 나가게
         x = round(min(max(min(max(tx.x, 0), 1) * W, half), W - half)) if half * 2 < W else W // 2
         y = round(min(max(tx.y, 0), 1) * H)
