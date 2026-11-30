@@ -168,11 +168,17 @@ def group_words(words, layout):
     for w in words:
         cur.append(w)
         if is_sentence_end(w):
-            phrases += split_sentence(cur, layout)
+            phrases += _tag(split_sentence(cur, layout), phrases)
             cur = []
     if cur:
-        phrases += split_sentence(cur, layout)
+        phrases += _tag(split_sentence(cur, layout), phrases)
     return phrases
+
+
+def _tag(parts, before):
+    """같은 문장에서 나온 구절에 같은 문장 번호(sent)를 붙임 (번역 때 문장 단위로 묶으려고)."""
+    k = before[-1]["sent"] + 1 if before else 0
+    return [{**p, "sent": k} for p in parts]
 
 
 # ---------- ASS ----------
