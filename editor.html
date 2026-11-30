@@ -234,6 +234,8 @@
   #subov { position:absolute; inset:0; pointer-events:none; z-index:20; }
   #layers { position:absolute; inset:0; pointer-events:none; z-index:2; }
   #subov .blk { position:absolute; left:0; right:0; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; }
+  #subov .ln { pointer-events:auto; cursor:move; }
+  #subov .blk.sel .ln { outline:1px dashed #fff; outline-offset:2px; }
   #subov .ln { width:max-content; max-width:92%; text-align:center; text-wrap:balance; color:#fff; font-weight:700; line-height:1.25; transform-origin:center;
                paint-order:stroke fill; }
   #subov .ln[lang=ko], #subov .ln[lang=en] { word-break:keep-all; }
@@ -1018,24 +1020,6 @@ function drawTexts() {
 let tdrag = null, txSnap = null;
 function txLive(fn) { if (!txSnap) txSnap = snapshot(); fn(); renderTexts(); saveSoon(); }
 function txEnd() { if (txSnap && txSnap !== snapshot()) { undoStack.push(txSnap); redoStack = []; render(); } txSnap = null; }
-$('texts').addEventListener('pointerdown', e => {
-  const el = e.target.closest('.tbox');
-  if (!el || e.button !== 0 || crop) return;
-  e.stopPropagation(); stop();
-  const f = findText(el.dataset.k), r = $('screen').getBoundingClientRect();
-  setSel(f.x.k); area = 'tl'; render();
-  tdrag = { x: f.x, ox: (e.clientX - r.left) / r.width - f.x.x, oy: (e.clientY - r.top) / r.height - f.x.y };
-  el.setPointerCapture(e.pointerId);
-});
-$('texts').addEventListener('pointermove', e => {
-  if (!tdrag) return;
-  const r = $('screen').getBoundingClientRect();
-  let nx = (e.clientX - r.left) / r.width - tdrag.ox, ny = (e.clientY - r.top) / r.height - tdrag.oy;
-  if (Math.abs(nx - 0.5) < 0.015) nx = 0.5;  // 가운데에 착
-  if (Math.abs(ny - 0.5) < 0.015) ny = 0.5;
-  txLive(() => { tdrag.x.x = Math.min(Math.max(nx, 0), 1); tdrag.x.y = Math.min(Math.max(ny, 0), 1); });
-});
-$('texts').addEventListener('pointerup', () => { if (tdrag) { tdrag = null; txEnd(); } });
 $('texts').addEventListener('dblclick', e => { if (e.target.closest('.tbox')) { $('txText').focus(); $('txText').select(); } });
 function selText() { const ks = [...sels]; return ks.length === 1 ? (findText(ks[0]) || {}).x : null; }
 function txTargets() {  // 패널이 바꿀 텍스트들: 하나 고르면 그것, 텍스트만 여러 개 고르면 전부
@@ -1165,7 +1149,7 @@ function drawWm() {
     let el = layer.querySelector(`.wmEl[data-id="${w.id}"]`);
     if (!el) { el = document.createElement('div'); el.className = 'wmEl'; el.dataset.id = w.id; layer.append(el); }
     el.style.opacity = w.opacity;
-    el.classList.toggle('sel', w.id === wmSel && !$('wmOpts').hidden);
+    el.classList.toggle('sel', pwm.has(w.id));
     if (w.type === 'text') {
       if (el.firstChild?.tagName === 'IMG' || el.textContent !== w.text.trim()) el.textContent = w.text.trim();
       Object.assign(el.style, { fontSize: Math.min(cw, ch) * 0.045 * w.size * sc + 'px', width: '', height: '' });
@@ -1247,22 +1231,73 @@ document.querySelectorAll('#wmPos [data-p]').forEach(b => b.onclick = () => {  /
     w.y = p === 'c' ? 0.5 : p.includes('t') ? my + eh / 2 : 1 - my - eh / 2;
   }); wmEnd();
 });
-let wmDrag = null;
-$('wmLayer').addEventListener('pointerdown', e => {
-  const el = e.target.closest('.wmEl');
-  if (!el || e.button !== 0) return;
-  e.stopPropagation();
-  const w = wms.find(x => x.id === el.dataset.id), r = $('screen').getBoundingClientRect();
-  wmSel = w.id; drawWmPanel();
-  wmDrag = { w, el, ox: (e.clientX - r.left) / r.width - w.x, oy: (e.clientY - r.top) / r.height - w.y };
-  el.setPointerCapture(e.pointerId);
+// ---------- 미리보기에서 여러 개 고르고 같이 옮기기 (텍스트·워터마크·자막) ----------
+// 그냥 클릭 = 하나만, ⌘/Ctrl+클릭 = 더하기/빼기, 고른 것 중 하나를 끌면 다 같이. 텍스트 선택은 타임라인 선택(sels)과 같음
+let pwm = new Set(), psub = false, pdrag = null;
+function drawPSel() {
+  document.querySelectorAll('#wmLayer .wmEl').forEach(el => el.classList.toggle('sel', pwm.has(el.dataset.id)));
+  document.querySelectorAll('#texts .tbox').forEach(el => el.classList.toggle('sel', sels.has(el.dataset.k)));
+  const b = document.querySelector('#subov .blk'); if (b) b.classList.toggle('sel', psub);
+}
+$('screen').addEventListener('pointerdown', e => {
+  if (e.button !== 0 || crop) return;
+  const el = e.target.closest('.tbox, .wmEl, #subov .ln'), mod = e.metaKey || e.ctrlKey;
+  if (!el) { if (!mod && (pwm.size || psub)) { pwm.clear(); psub = false; drawPSel(); } return; }
+  e.stopPropagation(); e.preventDefault(); stop();
+  const kind = el.classList.contains('tbox') ? 'tx' : el.classList.contains('wmEl') ? 'wm' : 'sub';
+  const id = kind === 'tx' ? el.dataset.k : kind === 'wm' ? el.dataset.id : 'sub';
+  const has = kind === 'tx' ? sels.has(id) : kind === 'wm' ? pwm.has(id) : psub;
+  if (mod) {  // 더하기/빼기
+    if (kind === 'tx') { has ? sels.delete(id) : sels.add(id); sel = has ? sel : id; }
+    else if (kind === 'wm') { has ? pwm.delete(id) : pwm.add(id); }
+    else psub = !psub;
+  } else if (!has) {  // 하나만
+    sels = new Set(kind === 'tx' ? [id] : []); sel = kind === 'tx' ? id : null;
+    pwm = new Set(kind === 'wm' ? [id] : []); psub = kind === 'sub';
+  }
+  if (kind === 'wm' && pwm.has(id)) wmSel = id;
+  area = 'tl'; render(); drawWmPanel(); drawPSel();
+  if (mod && has) return;  // 방금 뺀 것은 끌지 않음
+  const r = $('screen').getBoundingClientRect();
+  const vis = new Set([...document.querySelectorAll('#texts .tbox')].map(b => b.dataset.k));  // 지금 화면에 보이는 텍스트만
+  const tx = allTexts().filter(x => sels.has(x.k) && vis.has(x.k)).map(x => [x, x.x, x.y]);
+  const wm = wms.filter(w => pwm.has(w.id) && wmShows(w)).map(w => [w, w.x, w.y]);
+  pdrag = { sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, moved: false, snap: snapshot(), tx, wm, kind, id, mod,
+            sub: psub && document.querySelector('#subov .blk') ? subs.y : null };
+  pdrag.single = tx.length + wm.length + (pdrag.sub !== null ? 1 : 0) === 1;
+  $('screen').setPointerCapture(e.pointerId);
+}, true);
+$('screen').addEventListener('pointermove', e => {
+  if (!pdrag) return;
+  let dx = (e.clientX - pdrag.sx) / pdrag.w, dy = (e.clientY - pdrag.sy) / pdrag.h;
+  if (!pdrag.moved && Math.hypot(e.clientX - pdrag.sx, e.clientY - pdrag.sy) < 3) return;
+  pdrag.moved = true;
+  if (pdrag.single && pdrag.tx.length) {  // 하나만 옮길 땐 가운데에 착
+    const [, x0, y0] = pdrag.tx[0];
+    if (Math.abs(x0 + dx - 0.5) < 0.015) dx = 0.5 - x0;
+    if (Math.abs(y0 + dy - 0.5) < 0.015) dy = 0.5 - y0;
+  }
+  const cl = (v, a = 0, b = 1) => Math.min(Math.max(v, a), b);
+  for (const [o, x0, y0] of [...pdrag.tx, ...pdrag.wm]) { o.x = cl(x0 + dx); o.y = cl(y0 + dy); }
+  if (pdrag.sub !== null) subs.y = cl(pdrag.sub + dy, 0.05, 0.95);
+  drawTexts(); drawWm(); drawSub(true); drawPSel();
 });
-$('wmLayer').addEventListener('pointermove', e => {
-  if (!wmDrag) return;
-  const r = $('screen').getBoundingClientRect(), w = wmDrag.w;
-  wmLive(() => { w.x = Math.min(Math.max((e.clientX - r.left) / r.width - wmDrag.ox, 0), 1); w.y = Math.min(Math.max((e.clientY - r.top) / r.height - wmDrag.oy, 0), 1); });
+$('screen').addEventListener('pointerup', () => {
+  if (!pdrag) return;
+  const d = pdrag; pdrag = null;
+  if (!d.moved) {  // 고른 것 중 하나를 그냥 클릭 = 그것만 고르기
+    if (!d.mod) {
+      sels = new Set(d.kind === 'tx' ? [d.id] : []); sel = d.kind === 'tx' ? d.id : null;
+      pwm = new Set(d.kind === 'wm' ? [d.id] : []); psub = d.kind === 'sub';
+      render(); drawWmPanel(); drawPSel();
+    }
+    return;
+  }
+  if (d.snap !== snapshot()) { undoStack.push(d.snap); redoStack = []; }
+  saveSoon();
+  if (d.sub !== null) { saveSubs(); drawLangs(); }
+  render(); drawPSel();
 });
-$('wmLayer').addEventListener('pointerup', () => { if (wmDrag) { wmDrag = null; wmEnd(); } });
 new ResizeObserver(() => drawWm()).observe($('screen'));
 
 const inMain = () => clips.length && (T < mainLen() - 1e-6 || mainLen() >= total() - 1e-6);
@@ -2274,6 +2309,7 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
     blk.append(e);
   });
   ov.append(blk);
+  blk.classList.toggle('sel', psub);
   // 화면 폭을 넘으면 최대 2줄로 고르게 나누고, 그래도 넘치면 글자를 줄임 (내보내기와 같게)
   blk.querySelectorAll('.ln').forEach(e => {
     for (let k = 0; k < 20; k++) {
