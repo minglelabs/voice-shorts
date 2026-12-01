@@ -946,6 +946,25 @@ def _wmlib():
         return []
 
 
+def _wm_keep_img(name):
+    """프로젝트 이미지를 saved_<해시>.png 로 복사 (프로젝트에서 바꾸거나 지워도 남도록). 없으면 None."""
+    import hashlib
+    src = WMARKS / Path(name or "x").name
+    if not name or not src.is_file():
+        return None
+    if src.name.startswith("saved_"):
+        return src.name
+    out = "saved_" + hashlib.sha1(src.read_bytes()).hexdigest()[:16] + ".png"
+    if not (WMARKS / out).exists():
+        shutil.copyfile(src, WMARKS / out)
+    return out
+
+
+def _wm_ok(w):  # 보일 내용이 있는 워터마크인지
+    t = w.get("type", "text")
+    return (t == "text" and (w.get("text") or "").strip()) or (t == "sns" and w.get("sns")) or (t == "image" and w.get("img"))
+
+
 def _wm_key(w):  # 같은 내용이면 새로 안 쌓고 덮어씀
     return (w.get("type"), (w.get("text") or "").strip(), w.get("img") or "", w.get("sns") or "", (w.get("handle") or "").strip())
 
@@ -960,15 +979,9 @@ def wm_save(w: Watermark):
     d = w.model_dump()
     d.pop("on", None)
     if d["type"] == "image":  # 프로젝트 이미지가 바뀌어도 남도록 따로 복사
-        src = WMARKS / Path(d["img"] or "").name
-        if not d["img"] or not src.is_file():
+        d["img"] = _wm_keep_img(d["img"])
+        if not d["img"]:
             raise HTTPException(400, "이미지를 먼저 고르세요")
-        if not src.name.startswith("saved_"):
-            import hashlib
-            name = "saved_" + hashlib.sha1(src.read_bytes()).hexdigest()[:16] + ".png"
-            if not (WMARKS / name).exists():
-                shutil.copyfile(src, WMARKS / name)
-            d["img"] = name
     elif d["type"] == "text" and not d["text"].strip():
         raise HTTPException(400, "글자를 먼저 쓰세요")
     with _wmlock:
@@ -984,7 +997,6 @@ def wm_save(w: Watermark):
 @app.get("/api/wm-recent")
 def wm_recent(exclude: str = ""):
     """다른 프로젝트에서 썼던 워터마크 (최근 수정한 프로젝트 순, 같은 건 하나만). 이미지는 따로 복사해 둠."""
-    import hashlib
     ps = []
     for f in PROJECTS.glob("*.json"):
         if f.stem == exclude:
@@ -1004,14 +1016,9 @@ def wm_recent(exclude: str = ""):
             if t == "sns" and not w.get("sns"):
                 continue
             if t == "image":
-                src = WMARKS / Path(w.get("img") or "x").name
-                if not w.get("img") or not src.is_file():
+                w["img"] = _wm_keep_img(w.get("img"))
+                if not w["img"]:
                     continue
-                if not src.name.startswith("saved_"):
-                    name = "saved_" + hashlib.sha1(src.read_bytes()).hexdigest()[:16] + ".png"
-                    if not (WMARKS / name).exists():
-                        shutil.copyfile(src, WMARKS / name)
-                    w["img"] = name
             k = _wm_key(w)
             if k in seen:
                 continue
@@ -1020,6 +1027,83 @@ def wm_recent(exclude: str = ""):
             w["from"] = pname
             out.append(w)
     return out[:30]
+
+
+WMSETS = DATA / "wm_sets.json"  # 워터마크 세트 (조합 + 위치 그대로 불러오기)
+
+
+class WmSetReq(BaseModel):
+    name: str
+    wms: list[Watermark]
+
+
+def _wmsets():
+    try:
+        return json.loads(WMSETS.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def _wmsets_save(sets):
+    tmp = WMSETS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sets, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(WMSETS)
+
+
+def _wm_clean(wl):
+    out = []
+    for w in wl:
+        w = {k: v for k, v in w.items() if k not in ("on", "from")}
+        if w.get("type") == "image":
+            w["img"] = _wm_keep_img(w.get("img"))
+        if _wm_ok(w):
+            out.append(w)
+    return out
+
+
+@app.get("/api/wm-sets")
+def wm_sets(exclude: str = ""):
+    """저장한 세트 + 다른 프로젝트들의 워터마크 조합 (최근 순, 같은 조합은 하나만)."""
+    saved = _wmsets()
+    seen = {tuple(sorted(_wm_key(w) for w in s["wms"])) for s in saved}
+    ps = []
+    for f in PROJECTS.glob("*.json"):
+        if f.stem == exclude:
+            continue
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        ps.append((d.get("updated", 0), d.get("name", ""), [w for w in (d.get("wms") or ([d["wm"]] if d.get("wm") else [])) if w.get("on", True)]))
+    recent = []
+    for _, pname, wl in sorted(ps, key=lambda x: -x[0]):
+        wl = _wm_clean(wl)
+        k = tuple(sorted(_wm_key(w) for w in wl))
+        if not wl or k in seen:
+            continue
+        seen.add(k)
+        recent.append({"id": "", "name": pname, "wms": wl})
+    return {"saved": saved, "recent": recent[:15]}
+
+
+@app.post("/api/wm-sets")
+def wm_set_save(req: WmSetReq):
+    wl = _wm_clean([w.model_dump() for w in req.wms if w.on])
+    if not wl:
+        raise HTTPException(400, "켜진 워터마크가 없어요")
+    name = req.name.strip()[:40] or "세트"
+    with _wmlock:
+        sets = [s for s in _wmsets() if s["name"] != name]  # 같은 이름이면 덮어씀
+        sets.insert(0, {"id": uuid.uuid4().hex[:10], "name": name, "wms": wl})
+        _wmsets_save(sets)
+    return wm_sets()
+
+
+@app.delete("/api/wm-sets/{sid}")
+def wm_set_del(sid: str):
+    with _wmlock:
+        _wmsets_save([s for s in _wmsets() if s["id"] != sid])
+    return wm_sets()
 
 
 @app.delete("/api/wm-saved/{sid}")

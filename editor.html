@@ -410,7 +410,9 @@
     <div class="sbox" id="wmBox">
       <div class="vrow"><b style="font-size:13px;flex:1">워터마크</b>
         <button class="sbtn" data-add="text">+ 글자</button><button class="sbtn" data-add="image">+ 이미지</button><button class="sbtn" data-add="sns">+ SNS</button></div>
-      <div id="wmList" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div class="vrow"><span class="muted" style="flex:1">세트 · 누르면 그 조합·위치로 바꿔 넣기 (⌘Z 되돌리기)</span><button class="sbtn" id="wmSetSave" title="지금 켜진 워터마크 조합을 이름 붙여 저장">세트로 저장</button></div>
+      <div id="wmSets" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div id="wmList" style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:8px"></div>
       <div id="wmLibBox" hidden style="display:flex;flex-direction:column;gap:4px">
         <div class="vrow"><span class="muted" style="flex:1" id="wmLibHead">저장한 워터마크 · 누르면 넣기</span><button class="sbtn" id="wmLibAll">전부 넣기</button></div>
         <div id="wmLib" style="display:flex;flex-direction:column;gap:4px"></div>
@@ -1221,7 +1223,7 @@ function drawWmPanel() {
     r.onclick = () => { wmSel = w.id; drawWmPanel(); drawWm(); };
     list.append(r);
   }
-  drawWmLib();
+  drawWmLib(); drawWmSets();
   const w = curWm();
   $('wmOpts').hidden = !w;
   if (!w) return;
@@ -1233,7 +1235,47 @@ function drawWmPanel() {
   $('wmImgSt').textContent = w.img ? '이미지 사용 중 · 바꾸려면 다시 선택' : 'PNG 로고 (투명 배경 OK)';
 }
 // 저장한 워터마크: 모든 프로젝트에서 다시 쓰기 (서버 wm_saved.json)
-let wmLib = [], wmRec = [];
+let wmLib = [], wmRec = [], wmSets = { saved: [], recent: [] };
+const loadWmSets = () => fetch(`/api/wm-sets?exclude=${PID}`).then(r => r.json()).then(j => { wmSets = j; drawWmSets(); }).catch(() => {});
+function drawWmSets() {
+  const box = $('wmSets'), cur = wms.filter(w => w.on).map(wmKey).sort().join('/');
+  box.innerHTML = '';
+  if (!wmSets.saved.length && !wmSets.recent.length) box.innerHTML = '<div class="muted">없음 · 조합을 만들고 "세트로 저장"</div>';
+  for (const st of [...wmSets.saved, ...wmSets.recent]) {
+    const mine = !!st.id, same = st.wms.map(wmKey).sort().join('/') === cur;
+    const r = document.createElement('div');
+    r.className = 'wmrow' + (mine ? '' : ' lib') + (same ? ' on' : '');
+    r.title = (mine ? '' : '다른 프로젝트에서 쓴 조합 · ') + st.wms.map(wmLabel).join(', ');
+    r.innerHTML = mine ? `<span></span><button title="세트 지우기">×</button>` : `<span></span><button class="star" title="이 조합을 세트로 저장">☆</button>`;
+    r.querySelector('span').textContent = `${same ? '✓ ' : ''}${st.name || '이름 없음'} · ${st.wms.length}개`;
+    r.querySelector('button').onclick = async e => {
+      e.stopPropagation();
+      if (mine) { if (!confirm(`"${st.name}" 세트를 지울까요?`)) return; await fetch(`/api/wm-sets/${st.id}`, { method: 'DELETE' }); }
+      else await saveWmSet(st.name, st.wms);
+      loadWmSets();
+    };
+    r.onclick = () => {
+      wmLive(() => { wms = st.wms.map(w => ({ ...WM0, ...w, id: uid(), on: true })); wmSel = wms[0]?.id || null; });
+      wmEnd(); drawWmSets();
+      toast(`"${st.name}" 세트를 넣었어요 · 하나씩 고칠 수 있어요 (⌘Z 되돌리기)`, 2500);
+    };
+    box.append(r);
+  }
+}
+async function saveWmSet(name, list) {
+  const r = await fetch('/api/wm-sets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, wms: list.map(w => ({ ...w, on: true })) }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.detail || '저장 실패'); return false; }
+  toast(`"${name}" 세트로 저장했어요 · 다른 프로젝트에서 눌러 불러오기`, 2500);
+  return true;
+}
+$('wmSetSave').onclick = async () => {
+  const on = wms.filter(w => w.on && wmShows(w));
+  if (!on.length) return toast('켜진 워터마크가 없어요');
+  const name = prompt('세트 이름 (같은 이름이면 덮어씀)', $('pName').value || '세트');
+  if (!name || !name.trim()) return;
+  if (await saveWmSet(name.trim(), on)) loadWmSets();
+};
 const wmKey = w => [w.type, (w.text || '').trim(), w.type === 'image' ? (w.img || '') : '', w.type === 'sns' ? w.sns : '', w.type === 'sns' ? (w.handle || '').trim() : ''].join('|');
 function drawWmLib() {
   const have = new Set(wms.map(wmKey)), libK = new Set(wmLib.map(wmKey)), rec = wmRec.filter(s => !libK.has(wmKey(s)));
@@ -2524,6 +2566,7 @@ $('pDel').onclick = async () => {
   texts = (p.texts || []).map(r => r.map(x => ({ k: uid(), ...x }))).filter(r => r.length);
   wms = (p.wms && p.wms.length ? p.wms : p.wm ? [{ ...p.wm, id: uid() }] : []).map(w => ({ ...WM0, ...w, id: w.id || uid() }));  // 예전 단일 워터마크도
   wmSel = wms.length ? wms[0].id : null;
+  loadWmSets();
   fetch(`/api/wm-recent?exclude=${PID}`).then(r => r.json()).then(j => { wmRec = j; drawWmPanel(); }).catch(() => {});
   drawWmPanel();
   ratio = p.ratio || 'auto';
