@@ -24,6 +24,14 @@
   .proj button { background:#1a1a1d; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 11px; font:inherit; font-size:13px; cursor:pointer; }
   .proj button:hover { border-color:#55555c; }
   .proj #pDel:hover { color:#ff6b6b; }
+  /* 내보내기: 머리줄에 고정 (진행 상황은 아래 작은 창) */
+  #expWrap { position:relative; }
+  .proj #exportBtn { background:#fff; color:#000; border-color:#fff; font-weight:600; white-space:nowrap; }
+  .proj #exportBtn:hover { background:#e6e6e6; }
+  .proj #exportBtn:disabled { opacity:.35; cursor:default; }
+  #expPop { position:absolute; right:0; top:calc(100% + 6px); width:260px; z-index:50; background:#151518; border:1px solid var(--line);
+    border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; box-shadow:0 8px 24px #0008; }
+  #expPop[hidden] { display:none; }
   .bh { display:flex; justify-content:space-between; align-items:center; padding:2px 14px 8px; font-size:12px; color:var(--muted); flex:none; }
   .bh button { background:none; border:0; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; padding:0; }
   .bh button:hover { color:#fff; }
@@ -285,6 +293,16 @@
     <input id="pName" title="프로젝트 이름 (고치면 바로 저장)" maxlength="60" spellcheck="false">
     <button id="pNew">+ 새 프로젝트</button>
     <button id="pDel" title="이 프로젝트 삭제">삭제</button>
+    <span id="expWrap">
+      <button id="exportBtn">⬇ 내보내기</button>
+      <div id="expPop" hidden>
+        <div id="expBox" hidden>
+          <div class="bar"><i id="expBar"></i></div>
+          <div class="exp-st" id="expSt"></div>
+        </div>
+        <a class="btn2" id="expDl" hidden>다시 받기</a>
+      </div>
+    </span>
     <button id="setBtn" title="번역 엔진 · API 키">⚙ 설정</button>
   </div>
 </header>
@@ -416,12 +434,7 @@
         <div class="muted">영상 내내 맨 위에 보여요 · 화면에서 끌어 옮기기</div>
       </div>
     </div>
-    <button class="primary" id="exportBtn">내보내기 · 다운로드</button>
-    <div id="expBox" hidden>
-      <div class="bar"><i id="expBar"></i></div>
-      <div class="exp-st" id="expSt"></div>
     </div>
-    <a class="btn2" id="expDl" hidden>다시 받기</a>
     <div class="sbox" id="txPanel" hidden>
       <h4 id="txHead">텍스트</h4>
       <textarea id="txText" rows="3" spellcheck="false" placeholder="화면에 보일 글자 (Enter = 줄바꿈)"></textarea>
@@ -877,7 +890,7 @@ function render() {
   $('crop').disabled = !clips.length;
   document.querySelectorAll('#ratios .chip').forEach(b => b.classList.toggle('on', b.dataset.r === ratio));
   drawLane();
-  if (!$('exportBtn').dataset.busy) $('exportBtn').textContent = `내보내기 · 다운로드 (${canvasWH().join('×')} mp4)`;
+  if (!$('exportBtn').dataset.busy) { $('exportBtn').textContent = '⬇ 내보내기'; $('exportBtn').title = `다운로드 (${canvasWH().join('×')} mp4)`; }
   layoutPreview();
   drawSpeed();
   ['split', 'delL', 'delR', 'play', 'exportBtn'].forEach(id => $(id).disabled = !clips.length);
@@ -2158,10 +2171,11 @@ $('exportBtn').onclick = async () => {
     body: JSON.stringify(projectJSON()),
   });
   if (!r.ok) return toast((await r.json()).detail || '내보내기 실패');
-  wantDl = true;  // 끝나면 자동으로 받기
+  wantDl = true; expHide = false;  // 끝나면 자동으로 받기
   pollExport();
 };
-let wantDl = false;
+let wantDl = false, expHide = true;  // 진행 창: 내보내기 누르면 보이고, 바깥 누르면 닫힘 (버튼 누르면 다시)
+document.addEventListener('pointerdown', e => { if (!$('expWrap').contains(e.target) && !$('exportBtn').dataset.busy) { expHide = true; $('expPop').hidden = true; } });
 async function pollExport() {
   const s = await fetch(`/api/projects/${PID}/export`).then(r => r.json());
   const busy = s.status === 'running';
@@ -2176,6 +2190,9 @@ async function pollExport() {
   if (s.url) { $('expDl').href = s.url; $('expDl').download = s.url.split('/').pop(); }
   if (s.status === 'done' && wantDl) { wantDl = false; $('expDl').click(); }
   if (s.status === 'error') wantDl = false;
+  $('expPop').hidden = expHide || s.status === 'idle';
+  if (busy) $('exportBtn').textContent = `⬇ 내보내는 중 ${Math.floor(s.progress * 100)}%`;
+  else if ($('exportBtn').textContent.startsWith('⬇ 내보내는')) $('exportBtn').textContent = '⬇ 내보내기';
   if (busy) setTimeout(pollExport, 400);
 }
 
