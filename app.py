@@ -935,6 +935,62 @@ def upload_watermark(pid: str, file: UploadFile, wid: str = ""):
     return {"img": name, "url": f"/watermarks/{name}?v={int(time.time())}", "w": im.width, "h": im.height}
 
 
+WMLIB = DATA / "wm_saved.json"  # 저장한 워터마크 (모든 프로젝트에서 다시 쓰기)
+_wmlock = threading.Lock()
+
+
+def _wmlib():
+    try:
+        return json.loads(WMLIB.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def _wm_key(w):  # 같은 내용이면 새로 안 쌓고 덮어씀
+    return (w.get("type"), (w.get("text") or "").strip(), w.get("img") or "", w.get("sns") or "", (w.get("handle") or "").strip())
+
+
+@app.get("/api/wm-saved")
+def wm_saved():
+    return _wmlib()
+
+
+@app.post("/api/wm-saved")
+def wm_save(w: Watermark):
+    d = w.model_dump()
+    d.pop("on", None)
+    if d["type"] == "image":  # 프로젝트 이미지가 바뀌어도 남도록 따로 복사
+        src = WMARKS / Path(d["img"] or "").name
+        if not d["img"] or not src.is_file():
+            raise HTTPException(400, "이미지를 먼저 고르세요")
+        if not src.name.startswith("saved_"):
+            import hashlib
+            name = "saved_" + hashlib.sha1(src.read_bytes()).hexdigest()[:16] + ".png"
+            if not (WMARKS / name).exists():
+                shutil.copyfile(src, WMARKS / name)
+            d["img"] = name
+    elif d["type"] == "text" and not d["text"].strip():
+        raise HTTPException(400, "글자를 먼저 쓰세요")
+    with _wmlock:
+        lib = [x for x in _wmlib() if _wm_key(x) != _wm_key(d)]
+        d["id"] = uuid.uuid4().hex[:10]
+        lib.insert(0, d)
+        tmp = WMLIB.with_suffix(".tmp")
+        tmp.write_text(json.dumps(lib, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(WMLIB)
+    return lib
+
+
+@app.delete("/api/wm-saved/{sid}")
+def wm_unsave(sid: str):
+    with _wmlock:
+        lib = [x for x in _wmlib() if x.get("id") != sid]
+        tmp = WMLIB.with_suffix(".tmp")
+        tmp.write_text(json.dumps(lib, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(WMLIB)
+    return lib
+
+
 @app.patch("/api/projects/{pid}/voice")
 def set_audio(pid: str, req: AudioReq):
     with _plock:

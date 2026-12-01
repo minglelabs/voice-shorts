@@ -266,6 +266,9 @@
   .wmrow span { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .wmrow button { background:none; border:0; color:#777; cursor:pointer; font-size:14px; padding:0 2px; }
   .wmrow button:hover { color:#ff6b6b; }
+  .wmrow button.star:hover, .wmrow button.star.on { color:#ffd54a; }
+  .wmrow.lib { border-style:dashed; }
+  .wmrow.lib img { height:16px; max-width:60px; object-fit:contain; }
   .wmEl.sel { outline:1px dashed #fff; outline-offset:3px; }
   .wmEl { position:absolute; transform:translate(-50%, -50%); pointer-events:auto; cursor:move; white-space:nowrap; color:#fff; font-weight:700;
           font-family:"Pretendard", "Apple SD Gothic Neo", sans-serif; paint-order:stroke fill; -webkit-text-stroke:1px #000; line-height:1.2; }
@@ -390,6 +393,10 @@
       <div class="vrow"><b style="font-size:13px;flex:1">워터마크</b>
         <button class="sbtn" data-add="text">+ 글자</button><button class="sbtn" data-add="image">+ 이미지</button><button class="sbtn" data-add="sns">+ SNS</button></div>
       <div id="wmList" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div id="wmLibBox" hidden style="display:flex;flex-direction:column;gap:4px">
+        <div class="vrow"><span class="muted" style="flex:1">저장한 워터마크 · 누르면 넣기</span><button class="sbtn" id="wmLibAll">전부 넣기</button></div>
+        <div id="wmLib" style="display:flex;flex-direction:column;gap:4px"></div>
+      </div>
       <div id="wmOpts" hidden style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:8px">
         <input id="wmText" placeholder="@채널이름" maxlength="60" spellcheck="false" class="wmin">
         <div id="wmImgRow" class="vrow"><button class="sbtn" id="wmPick">이미지 선택</button><span class="muted" id="wmImgSt">PNG 로고 (투명 배경 OK)</span></div>
@@ -1188,15 +1195,18 @@ function drawWmPanel() {
   for (const w of wms) {
     const r = document.createElement('div');
     r.className = 'wmrow' + (w.id === wmSel ? ' on' : '');
-    r.innerHTML = `<input type="checkbox" title="켜기/끄기"><span></span><button title="지우기">×</button>`;
+    const saved = wmLib.some(x => wmKey(x) === wmKey(w));
+    r.innerHTML = `<input type="checkbox" title="켜기/끄기"><span></span><button class="star${saved ? ' on' : ''}" title="${saved ? '저장됨 (위치·크기 다시 저장)' : '저장 · 다른 프로젝트에서도 쓰기'}">${saved ? '★' : '☆'}</button><button title="지우기">×</button>`;
     r.querySelector('span').textContent = wmLabel(w);
+    r.querySelector('.star').onclick = e => { e.stopPropagation(); wmSaveLib(w); };
     const cb = r.querySelector('input'); cb.checked = w.on;
     cb.onclick = e => e.stopPropagation();
     cb.onchange = () => { wmLive(() => { w.on = cb.checked; }); wmEnd(); };
-    r.querySelector('button').onclick = e => { e.stopPropagation(); wmLive(() => { wms = wms.filter(x => x !== w); if (wmSel === w.id) wmSel = wms[0]?.id || null; }); wmEnd(); };
+    r.querySelector('button:last-child').onclick = e => { e.stopPropagation(); wmLive(() => { wms = wms.filter(x => x !== w); if (wmSel === w.id) wmSel = wms[0]?.id || null; }); wmEnd(); };
     r.onclick = () => { wmSel = w.id; drawWmPanel(); drawWm(); };
     list.append(r);
   }
+  drawWmLib();
   const w = curWm();
   $('wmOpts').hidden = !w;
   if (!w) return;
@@ -1207,6 +1217,48 @@ function drawWmPanel() {
   if (!wmSnap) { $('wmSize').value = Math.round(w.size * 100); $('wmOp').value = Math.round(w.opacity * 100); }
   $('wmImgSt').textContent = w.img ? '이미지 사용 중 · 바꾸려면 다시 선택' : 'PNG 로고 (투명 배경 OK)';
 }
+// 저장한 워터마크: 모든 프로젝트에서 다시 쓰기 (서버 wm_saved.json)
+let wmLib = [];
+const wmKey = w => [w.type, (w.text || '').trim(), w.type === 'image' ? (w.img || '') : '', w.type === 'sns' ? w.sns : '', w.type === 'sns' ? (w.handle || '').trim() : ''].join('|');
+function drawWmLib() {
+  const box = $('wmLib'), have = new Set(wms.map(wmKey));
+  $('wmLibBox').hidden = !wmLib.length;
+  box.innerHTML = '';
+  for (const s of wmLib) {
+    const r = document.createElement('div');
+    r.className = 'wmrow lib';
+    r.title = have.has(wmKey(s)) ? '이미 넣었어요 · 한 번 더 넣기' : '이 프로젝트에 넣기';
+    r.innerHTML = `<span></span><button title="저장 목록에서 빼기">×</button>`;
+    const sp = r.querySelector('span');
+    sp.textContent = (have.has(wmKey(s)) ? '✓ ' : '+ ') + (s.type === 'image' ? '' : wmLabel(s));
+    if (s.type === 'image') { const im = document.createElement('img'); im.src = `/watermarks/${s.img}`; sp.append(im); }
+    r.querySelector('button').onclick = async e => {
+      e.stopPropagation();
+      const j = await fetch(`/api/wm-saved/${s.id}`, { method: 'DELETE' }).then(r => r.json()).catch(() => null);
+      if (j) { wmLib = j; drawWmPanel(); }
+    };
+    r.onclick = () => wmAddLib([s]);
+    box.append(r);
+  }
+}
+function wmAddLib(list) {
+  if (!list.length) return;
+  let last;
+  wmLive(() => { for (const s of list) { last = { ...WM0, ...s, id: uid(), on: true }; wms.push(last); } wmSel = last.id; });
+  wmEnd();
+}
+async function wmSaveLib(w) {
+  const r = await fetch('/api/wm-saved', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.detail || '저장 실패');
+  wmLib = j;
+  const s = wmLib[0];
+  if (w.type === 'image' && s.img !== w.img) { wmLive(() => { w.img = s.img; }); wmEnd(); }  // 저장본 이미지를 쓰도록 (프로젝트 이미지 바꿔도 저장본 그대로)
+  drawWmPanel();
+  toast('저장했어요 · 다른 프로젝트에서도 아래 목록에서 넣을 수 있어요');
+}
+$('wmLibAll').onclick = () => { const have = new Set(wms.map(wmKey)); wmAddLib(wmLib.filter(s => !have.has(wmKey(s)))); };
+fetch('/api/wm-saved').then(r => r.json()).then(j => { wmLib = j; drawWmPanel(); }).catch(() => {});
 function wmLive(fn) { if (!wmSnap) wmSnap = snapshot(); fn(); drawWm(); saveSoon(); }
 function wmEnd() { if (wmSnap && wmSnap !== snapshot()) { undoStack.push(wmSnap); redoStack = []; render(); } wmSnap = null; drawWmPanel(); drawWm(); }
 document.querySelectorAll('#wmBox [data-add]').forEach(b => b.onclick = () => {
