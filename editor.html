@@ -394,8 +394,10 @@
         <button class="sbtn" data-add="text">+ 글자</button><button class="sbtn" data-add="image">+ 이미지</button><button class="sbtn" data-add="sns">+ SNS</button></div>
       <div id="wmList" style="display:flex;flex-direction:column;gap:4px"></div>
       <div id="wmLibBox" hidden style="display:flex;flex-direction:column;gap:4px">
-        <div class="vrow"><span class="muted" style="flex:1">저장한 워터마크 · 누르면 넣기</span><button class="sbtn" id="wmLibAll">전부 넣기</button></div>
+        <div class="vrow"><span class="muted" style="flex:1" id="wmLibHead">저장한 워터마크 · 누르면 넣기</span><button class="sbtn" id="wmLibAll">전부 넣기</button></div>
         <div id="wmLib" style="display:flex;flex-direction:column;gap:4px"></div>
+        <div class="muted" id="wmRecHead">다른 프로젝트에서 쓴 것 · 누르면 넣기 (☆ 저장)</div>
+        <div id="wmRec" style="display:flex;flex-direction:column;gap:4px"></div>
       </div>
       <div id="wmOpts" hidden style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:8px">
         <input id="wmText" placeholder="@채널이름" maxlength="60" spellcheck="false" class="wmin">
@@ -1218,22 +1220,27 @@ function drawWmPanel() {
   $('wmImgSt').textContent = w.img ? '이미지 사용 중 · 바꾸려면 다시 선택' : 'PNG 로고 (투명 배경 OK)';
 }
 // 저장한 워터마크: 모든 프로젝트에서 다시 쓰기 (서버 wm_saved.json)
-let wmLib = [];
+let wmLib = [], wmRec = [];
 const wmKey = w => [w.type, (w.text || '').trim(), w.type === 'image' ? (w.img || '') : '', w.type === 'sns' ? w.sns : '', w.type === 'sns' ? (w.handle || '').trim() : ''].join('|');
 function drawWmLib() {
-  const box = $('wmLib'), have = new Set(wms.map(wmKey));
-  $('wmLibBox').hidden = !wmLib.length;
-  box.innerHTML = '';
-  for (const s of wmLib) {
+  const have = new Set(wms.map(wmKey)), libK = new Set(wmLib.map(wmKey)), rec = wmRec.filter(s => !libK.has(wmKey(s)));
+  $('wmLibBox').hidden = !wmLib.length && !rec.length;
+  $('wmLibHead').hidden = $('wmLib').hidden = $('wmLibAll').hidden = !wmLib.length;
+  $('wmRecHead').hidden = $('wmRec').hidden = !rec.length;
+  $('wmLib').innerHTML = ''; $('wmRec').innerHTML = '';
+  for (const s of [...wmLib, ...rec]) {
+    const isRec = !libK.has(wmKey(s)), box = isRec ? $('wmRec') : $('wmLib');
     const r = document.createElement('div');
     r.className = 'wmrow lib';
     r.title = have.has(wmKey(s)) ? '이미 넣었어요 · 한 번 더 넣기' : '이 프로젝트에 넣기';
-    r.innerHTML = `<span></span><button title="저장 목록에서 빼기">×</button>`;
+    r.innerHTML = isRec ? `<span></span><button class="star" title="저장">☆</button>` : `<span></span><button title="저장 목록에서 빼기">×</button>`;
+    if (isRec) r.title += ` (${s.from || ''})`;
     const sp = r.querySelector('span');
     sp.textContent = (have.has(wmKey(s)) ? '✓ ' : '+ ') + (s.type === 'image' ? '' : wmLabel(s));
     if (s.type === 'image') { const im = document.createElement('img'); im.src = `/watermarks/${s.img}`; sp.append(im); }
     r.querySelector('button').onclick = async e => {
       e.stopPropagation();
+      if (isRec) return wmSaveLib(s, true);
       const j = await fetch(`/api/wm-saved/${s.id}`, { method: 'DELETE' }).then(r => r.json()).catch(() => null);
       if (j) { wmLib = j; drawWmPanel(); }
     };
@@ -1244,15 +1251,16 @@ function drawWmLib() {
 function wmAddLib(list) {
   if (!list.length) return;
   let last;
-  wmLive(() => { for (const s of list) { last = { ...WM0, ...s, id: uid(), on: true }; wms.push(last); } wmSel = last.id; });
+  wmLive(() => { for (const s of list) { last = { ...WM0, ...s, id: uid(), on: true }; delete last.from; wms.push(last); } wmSel = last.id; });
   wmEnd();
 }
-async function wmSaveLib(w) {
+async function wmSaveLib(w, quiet) {
   const r = await fetch('/api/wm-saved', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.detail || '저장 실패');
   wmLib = j;
   const s = wmLib[0];
+  if (quiet) return drawWmPanel();
   if (w.type === 'image' && s.img !== w.img) { wmLive(() => { w.img = s.img; }); wmEnd(); }  // 저장본 이미지를 쓰도록 (프로젝트 이미지 바꿔도 저장본 그대로)
   drawWmPanel();
   toast('저장했어요 · 다른 프로젝트에서도 아래 목록에서 넣을 수 있어요');
@@ -2499,6 +2507,7 @@ $('pDel').onclick = async () => {
   texts = (p.texts || []).map(r => r.map(x => ({ k: uid(), ...x }))).filter(r => r.length);
   wms = (p.wms && p.wms.length ? p.wms : p.wm ? [{ ...p.wm, id: uid() }] : []).map(w => ({ ...WM0, ...w, id: w.id || uid() }));  // 예전 단일 워터마크도
   wmSel = wms.length ? wms[0].id : null;
+  fetch(`/api/wm-recent?exclude=${PID}`).then(r => r.json()).then(j => { wmRec = j; drawWmPanel(); }).catch(() => {});
   drawWmPanel();
   ratio = p.ratio || 'auto';
   subs = { ...subs, ...(p.subs || {}) };

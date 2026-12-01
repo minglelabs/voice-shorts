@@ -981,6 +981,47 @@ def wm_save(w: Watermark):
     return lib
 
 
+@app.get("/api/wm-recent")
+def wm_recent(exclude: str = ""):
+    """다른 프로젝트에서 썼던 워터마크 (최근 수정한 프로젝트 순, 같은 건 하나만). 이미지는 따로 복사해 둠."""
+    import hashlib
+    ps = []
+    for f in PROJECTS.glob("*.json"):
+        if f.stem == exclude:
+            continue
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        ps.append((d.get("updated", 0), d.get("name", ""), d.get("wms") or ([d["wm"]] if d.get("wm") else [])))
+    out, seen = [], set()
+    for _, pname, wl in sorted(ps, key=lambda x: -x[0]):
+        for w in wl:
+            w = {k: v for k, v in w.items() if k != "on"}
+            t = w.get("type", "text")
+            if t == "text" and not (w.get("text") or "").strip():
+                continue
+            if t == "sns" and not w.get("sns"):
+                continue
+            if t == "image":
+                src = WMARKS / Path(w.get("img") or "x").name
+                if not w.get("img") or not src.is_file():
+                    continue
+                if not src.name.startswith("saved_"):
+                    name = "saved_" + hashlib.sha1(src.read_bytes()).hexdigest()[:16] + ".png"
+                    if not (WMARKS / name).exists():
+                        shutil.copyfile(src, WMARKS / name)
+                    w["img"] = name
+            k = _wm_key(w)
+            if k in seen:
+                continue
+            seen.add(k)
+            w["id"] = uuid.uuid4().hex[:10]
+            w["from"] = pname
+            out.append(w)
+    return out[:30]
+
+
 @app.delete("/api/wm-saved/{sid}")
 def wm_unsave(sid: str):
     with _wmlock:
