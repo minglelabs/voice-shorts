@@ -1454,6 +1454,15 @@ def _retranslate(pid, st, src, langs):
         st.update(status="error", error=str(e)[:300])
 
 
+@app.get("/api/busy")
+def busy():
+    """돌고 있는 작업 수 (scripts/service.sh restart 가 이게 0 이 될 때까지 기다림)."""
+    n = sum(1 for j in jobs.values() if j.get("status") in ACTIVE or j.get("status") == "queued")
+    n += sum(1 for st in subjobs.values() if st.get("status") in ("stt", "translate"))
+    n += sum(1 for st in exports.values() if st.get("status") == "running")
+    return {"busy": n}
+
+
 def _start_sub_job(pid, target, *args):
     st = subjobs.setdefault(pid, {"status": "idle", "progress": 0, "error": None})
     if st["status"] in ("stt", "translate"):
