@@ -108,8 +108,8 @@ def worker():
         try:
             if job["task"] == "full":
                 if not make_short._models:
-                    job["status"], job["phase_start"] = "model", time.time()
-                    make_short.load_model()
+                    job["status"], job["phase_start"], job["p_load"] = "model", time.time(), 0.0
+                    make_short.load_model(on_load=lambda f: job.update(p_load=f))
                 job["status"], job["phase_start"], job["p_stt"] = "stt", time.time(), 0.0
                 words = make_short.transcribe(job["audio"], on_progress=lambda p: job.update(p_stt=p))
                 learn("stt", (time.time() - job["phase_start"]) / job["duration"])
@@ -232,7 +232,7 @@ def list_jobs():
         v = j["version"]
         out.append({
             "id": j["id"], "name": j["name"], "duration": j["duration"], "status": j["status"], "created": j.get("created", 0),
-            "task": j["task"], "error": j["error"], "progress": round(p, 4), "eta": round(rem, 1),
+            "task": j["task"], "error": j["error"], "progress": round(p, 4), "eta": round(rem, 1), "load": round(j.get("p_load", 0), 3),
             "rev": j["rev"], "phrases": j["phrases"], "thumb": j["thumb"], "trim": j["trim"],
             "video": f"/jobs/{j['id']}/short.mp4?v={v}" if v else None,
             "thumbnail": f"/jobs/{j['id']}/thumbnail.png?v={v}" if v else None,
@@ -1416,7 +1416,7 @@ def _make_subs(pid, st, req, clips):
     try:
         p = _pload(pid)
         voice = p.get("voice")
-        st.update(status="stt", progress=0)
+        st.update(status="stt", progress=0, phase="audio" if not voice else "stt", load=0)
         if voice:
             audio, off = VOICES / voice["file"], voice["offset"]
         else:  # 타임라인 소리를 wav 로 뽑아서 인식
@@ -1425,7 +1425,8 @@ def _make_subs(pid, st, req, clips):
             graph = ";".join(chains) + ";" + "".join(f"[a{k}]" for k in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[a]"
             subprocess.run(["ffmpeg", "-y", "-v", "error", *args, "-filter_complex", graph, "-map", "[a]", "-ac", "1", "-ar", "16000",
                             str(audio)], check=True)
-        words = make_short.transcribe(audio, on_progress=lambda f: st.update(progress=f), language=req.src)
+        words = make_short.transcribe(audio, on_progress=lambda f: st.update(progress=f), language=req.src,
+                                      on_phase=lambda ph, f: st.update(phase=ph, load=f))
         if not words:
             raise RuntimeError("말소리를 찾지 못했어요")
         phrases = make_short.group_words(words, _OneLine(min(max(6, req.maxc), 90)))

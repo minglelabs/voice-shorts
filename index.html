@@ -151,7 +151,7 @@ function statusText(j) {
   const pct = Math.floor(j.progress * 100);
   switch (j.status) {
     case 'queued': return `대기 중 · 약 ${fmt(j.eta)} 후 완료 예상`;
-    case 'model': return '음성 인식 모델 준비 중 (처음 한 번은 다운로드로 몇 분 걸려요)';
+    case 'model': return `음성 인식 모델 불러오는 중 ${Math.floor((j.load || 0) * 100)}%`;
     case 'stt': return `음성 인식 중 ${pct}% · 약 ${fmt(j.eta)} 남음`;
     case 'render': return `영상 만드는 중 ${pct}% · 약 ${fmt(j.eta)} 남음`;
     case 'done': return '완료';

@@ -2,9 +2,11 @@
 """녹음 파일 → 음성 인식(단어 타임스탬프) → 검정 배경/흰 자막 9:16 쇼츠 (thumbnail.png, short.mp4)."""
 import argparse
 import json
+import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from faster_whisper import WhisperModel
@@ -62,27 +64,102 @@ _models = {}
 _stt_lock = threading.Lock()  # 쇼츠 만들기 작업과 편집기 자막 만들기가 동시에 모델을 쓰지 않게
 
 
-def load_model(model_name=DEFAULT_MODEL):
-    """처음 한 번은 모델 다운로드(약 1.6GB)로 몇 분 걸림. 이후엔 캐시에서 몇 초."""
-    if model_name not in _models:
+_LOAD_T = Path(os.environ.get("VOICE_SHORTS_HOME", Path.home() / ".voice-shorts")) / "cache" / "model_load_s.json"
+
+
+def _load_times():
+    try:
+        return json.loads(_LOAD_T.read_text())
+    except Exception:
+        return {}
+
+
+def load_model(model_name=DEFAULT_MODEL, on_load=None):
+    """처음 한 번은 모델 다운로드(약 1.6GB)로 몇 분 걸림. 이후엔 캐시에서 몇 초.
+    on_load(0~1): 불러오기 진행률 (지난번에 걸린 시간 기준 추정, 끝나기 전엔 최대 99%)"""
+    if model_name in _models:
+        return _models[model_name]
+    expect = max(_load_times().get(model_name, 25.0), 3.0)
+    t0, done = time.time(), threading.Event()
+    if on_load:
+        def tick():
+            while not done.wait(0.3):  # 예상 시간을 넘기면 천천히 99% 로 다가감
+                r = (time.time() - t0) / expect
+                on_load(min(0.99, r * 0.9 if r < 1 else 0.9 + 0.09 * (1 - 1 / r)))
+        on_load(0.0)
+        threading.Thread(target=tick, daemon=True).start()
+    try:
         _models[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
+    finally:
+        done.set()
+    took = time.time() - t0
+    try:
+        d = _load_times()
+        d[model_name] = round(took, 1)
+        _LOAD_T.parent.mkdir(parents=True, exist_ok=True)
+        _LOAD_T.write_text(json.dumps(d))
+    except Exception:
+        pass
+    if on_load:
+        on_load(1.0)
     return _models[model_name]
 
 
-def transcribe(audio, model_name=DEFAULT_MODEL, on_progress=None, language="ko"):
+def transcribe(audio, model_name=DEFAULT_MODEL, on_progress=None, language="ko", on_phase=None):
     """faster-whisper 단어 타임스탬프. 반환: [{"w": 단어, "s": 시작초, "e": 끝초}]
-    on_progress(0~1): 인식이 오디오의 어디까지 진행됐는지 (약 30초 단위로 갱신)"""
-    with _stt_lock:
+    on_progress(0~1): 인식이 오디오의 어디까지 진행됐는지 (약 30초 단위로 갱신)
+    on_phase(단계, 0~1): "wait"(다른 작업이 모델 쓰는 중) → "load"(모델 불러오기, %) → "stt" """
+    ph = on_phase or (lambda *a: None)
+    if not _stt_lock.acquire(blocking=False):
+        ph("wait", 0)
+        _stt_lock.acquire()
+    try:
+        load_model(model_name, on_load=lambda f: ph("load", f))
+        ph("stt", 0)
         return _transcribe(audio, model_name, on_progress, language)
+    finally:
+        _stt_lock.release()
 
 
 def _transcribe(audio, model_name, on_progress, language):
+    t0 = time.time()
     segs, info = load_model(model_name).transcribe(
         str(audio), language=language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+    dur, real, done = max(info.duration, 0.1), [0.0], threading.Event()
+    rate = _load_times().get(model_name + ":rate", 5.0)  # 1초에 몇 초 분량을 인식하는지 (지난번 기준)
+    if on_progress:  # 뒤로 가지 않게
+        cb, last = on_progress, [0.0]
+        def on_progress(f):
+            last[0] = max(last[0], float(f))
+            cb(last[0])
+    if on_progress:  # 결과는 약 30초 분량씩 나오므로 그 사이는 걸린 시간으로 추정해 % 를 움직임
+        def tick():
+            while not done.wait(0.5):
+                est = (time.time() - t0) * rate / dur
+                on_progress(min(max(real[0], est), real[0] + 30 / dur, 0.99))
+        threading.Thread(target=tick, daemon=True).start()
+    try:
+        words = _collect(segs, dur, real, on_progress)
+    finally:
+        done.set()
+    if dur > 20:
+        try:
+            d = _load_times()
+            d[model_name + ":rate"] = round(dur / max(time.time() - t0, 0.1), 2)
+            _LOAD_T.write_text(json.dumps(d))
+        except Exception:
+            pass
+    if on_progress:
+        on_progress(1.0)
+    return words
+
+
+def _collect(segs, dur, real, on_progress):
     words, prev = [], None
     for seg in segs:
+        real[0] = min(seg.end / dur, 1.0)
         if on_progress:
-            on_progress(min(seg.end / max(info.duration, 0.1), 1.0))
+            on_progress(real[0])
         text = seg.text.strip()
         # 끝부분 무음에서 나오는 '감사합니다' 반복 같은 환각 제거: 너무 짧거나 직전과 같은 세그먼트
         if seg.end - seg.start < 0.3 or text == prev:
