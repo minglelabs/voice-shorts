@@ -44,7 +44,15 @@ case "${1:-status}" in
     write_plist
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
     launchctl bootstrap "$DOMAIN" "$PLIST" && echo "켜짐: http://127.0.0.1:8000 (로그: $LOG)" ;;
-  restart)
+  restart)  # 자막·번역·내보내기 작업이 돌고 있으면 끝날 때까지 기다림 (최대 30분, --force 면 바로)
+    if [[ "${2:-}" != "--force" ]]; then
+      for i in {1..360}; do
+        n=$(curl -s --max-time 3 http://127.0.0.1:8000/api/busy | sed -E 's/.*"busy":([0-9]+).*/\1/')
+        [[ "$n" == <-> && "$n" -gt 0 ]] || break
+        (( i == 1 )) && echo "작업 ${n}개 끝날 때까지 기다리는 중…"
+        sleep 5
+      done
+    fi
     launchctl kickstart -k "$DOMAIN/$LABEL" && echo "다시 켬" ;;
   stop)
     launchctl bootout "$DOMAIN/$LABEL" && echo "끔" ;;
