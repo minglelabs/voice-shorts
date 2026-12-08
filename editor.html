@@ -244,6 +244,7 @@
   #subov .blk { position:absolute; left:0; right:0; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; }
   #subov .ln { pointer-events:auto; cursor:move; }
   #subov .blk.sel .ln { outline:1px dashed #fff; outline-offset:2px; }
+  #subov .bg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,.35); pointer-events:none; }
   #subov .ln { width:max-content; max-width:92%; text-align:center; text-wrap:balance; color:#fff; font-weight:700; line-height:1.25; transform-origin:center;
                paint-order:stroke fill; }
   #subov .ln[lang=ko], #subov .ln[lang=en] { word-break:keep-all; }
@@ -358,6 +359,7 @@
         <div class="chips" id="sSeg"><button class="chip" data-g="short">짧게 · 숏폼</button><button class="chip" data-g="medium">보통</button><button class="chip" data-g="long">길게 · 롱폼</button></div>
         <label><input type="checkbox" id="sOn" checked> 자막 보이기 · 내보내기에 넣기</label>
         <label><input type="checkbox" id="sSrcOn" checked> 원문 줄 보이기 (끄면 번역만)</label>
+        <label><input type="checkbox" id="sBgOn" checked> 옅은 검정 배경 (잘 보이게)</label>
         <div class="muted" id="sPosHint">위치: 화면에서 자막을 끌거나 슬라이더로 (지금 보이는 자막만 · 안 보이면 기본값)</div>
         <label>세로 <input id="sY" type="range" min="5" max="95"></label>
         <label>가로 <input id="sX" type="range" min="5" max="95"></label>
@@ -2246,7 +2248,7 @@ function toast(msg, ms = 1800) {
 // ---------- 음성 · 자막 ----------
 const va = $('va');
 let voice = null, mute = false;
-let subs = { src: 'ko', langs: ['zh', 'en'], cues: [], on: true, y: 0.72, size: 1, seg: 'short', show_src: true };
+let subs = { src: 'ko', langs: ['zh', 'en'], cues: [], on: true, y: 0.72, size: 1, seg: 'short', show_src: true, bg: true };
 const LN = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
 function syncVoice(force) {  // 음성 트랙을 재생 위치에 맞춤
   if (!voice) return;
@@ -2304,7 +2306,7 @@ function drawLangs() {
   });
   document.querySelectorAll('#sSeg .chip').forEach(b => b.classList.toggle('on', b.dataset.g === (subs.seg || 'short')));
   $('sOn').checked = subs.on;
-  $('sSrcOn').checked = subs.show_src !== false; drawSubPos(); $('sSize').value = Math.round(subs.size * 100);
+  $('sSrcOn').checked = subs.show_src !== false; $('sBgOn').checked = subs.bg !== false; drawSubPos(); $('sSize').value = Math.round(subs.size * 100);
 }
 $('sSrc').onchange = () => { subs.src = $('sSrc').value; subs.langs = subs.langs.filter(l => l !== subs.src); drawLangs(); saveSubs(); };
 document.querySelectorAll('#sLangs .chip').forEach(b => b.onclick = () => {
@@ -2315,6 +2317,7 @@ document.querySelectorAll('#sLangs .chip').forEach(b => b.onclick = () => {
   drawLangs(); drawCues(); saveSubs();
   if (subs.cues.length && subs.langs.some(x => subs.cues.every(c => !c.t[x]))) toast('"번역만 다시"를 누르면 새 언어로 번역해요', 2500);
 });
+$('sBgOn').onchange = () => { subs.bg = $('sBgOn').checked; drawSub(true); saveSubs(); };
 $('sSrcOn').onchange = () => { subs.show_src = $('sSrcOn').checked; drawSub(true); saveSubs(); };
 $('sOn').onchange = () => { subs.on = $('sOn').checked; drawSub(); saveSubs(); };
 function curCue() { const i = subs.on ? cueAt(T) : -1; return i >= 0 ? subs.cues[i] : null; }
@@ -2473,6 +2476,12 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
   const sw = $('screen').clientWidth, w = Math.max(...[...blk.querySelectorAll('.ln')].map(e => e.offsetWidth), 0);
   const cx = w < sw ? Math.min(Math.max((c.x != null ? c.x : 0.5) * sw, w / 2), sw - w / 2) : sw / 2;
   blk.style.transform = `translate(${cx - sw / 2}px, -50%)`;
+  if (subs.bg !== false && w) {  // 옅은 검정 배경 (내보내기와 같은 여백: 가로 0.45, 세로 0.2 × 글자 크기)
+    const fs0 = parseFloat(blk.querySelector('.ln').style.fontSize), bg = document.createElement('div');
+    bg.className = 'bg';
+    Object.assign(bg.style, { width: Math.min(w + fs0 * 0.9, sw) + 'px', height: blk.offsetHeight + fs0 * 0.4 + 'px', borderRadius: fs0 * 0.25 + 'px' });
+    blk.prepend(bg);
+  }
   if (!pdrag && document.activeElement !== $('sY') && document.activeElement !== $('sX')) drawSubPos();
 }
 new ResizeObserver(() => drawSub(true)).observe($('screen'));

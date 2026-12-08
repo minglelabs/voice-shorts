@@ -758,7 +758,7 @@ def detach_media(pid: str, mid: str):
 
 # ---------- 음성 트랙 · 자막 ----------
 LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
-SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short", "show_src": True}
+SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short", "show_src": True, "bg": True}
 SEGS = ("short", "medium", "long")  # 자막 한 덩어리 길이: 숏폼 / 보통 / 롱폼
 # 번역: OpenAI 호환 로컬 서버 (기본 = qwen-start 로 띄우는 Qwen3.8-27B llama-server)
 LLM_URL = os.environ.get("VOICE_SHORTS_LLM_URL", "http://127.0.0.1:11435/v1").rstrip("/")
@@ -791,6 +791,7 @@ class SubsReq(BaseModel):
     size: float = 1.0
     seg: str = "short"
     show_src: bool = True  # 원문 줄 보이기 (끄면 번역만)
+    bg: bool = True  # 자막 뒤 옅은 검정 배경
 
 
 class MakeSubs(BaseModel):
@@ -1626,6 +1627,14 @@ def wrap_balanced(line, font, maxw):
     return pack(hi)
 
 
+def _round_rect(w, h, r):
+    """ASS 그리기 명령: 모서리가 둥근 사각형 (0,0)~(w,h)."""
+    r = max(0, min(r, w // 2, h // 2))
+    k = round(r * 0.45)  # 베지어 근사
+    return (f"m {r} 0 l {w - r} 0 b {w - k} 0 {w} {k} {w} {r} l {w} {h - r} b {w} {h - k} {w - k} {h} {w - r} {h} "
+            f"l {r} {h} b {k} {h} 0 {h - k} 0 {h - r} l 0 {r} b 0 {k} {k} 0 {r} 0")
+
+
 def _write_ass(subs, W, H, out, texts=(), wms=()):
     """자막: 언어마다 한 줄(화면 폭을 넘는 줄은 그 줄만 글자를 줄임). texts: [(트랙 번호, Text)] 화면 위 글자."""
     use_subs = subs["on"] and subs["cues"]
@@ -1677,7 +1686,7 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
         events.append(f"Dialogue: 99,0:00:00.00,99:59:59.00,Txt,,0,0,0,,"
                       f"{{\\an5\\pos({x},{y})\\fn{tname}\\fs{fs}\\bord{max(1, round(fs * 0.06))}\\alpha&H{a}&}}{t}")
     for c in (subs["cues"] if use_subs else []):
-        parts, widest = [], 0
+        parts, widest, boxh, bw_ = [], 0, 0.0, 0.0
         for lang, fs in zip(order, sizes):
             t = (c["t"].get(lang) or "").replace("\n", " ").replace("{", "(").replace("}", ")").replace("\\", "/").strip()
             if not t:
@@ -1690,11 +1699,20 @@ def _write_ass(subs, W, H, out, texts=(), wms=()):
                 lines = wrap_balanced(t, ImageFont.truetype(str(path), f), maxw)
             font = ImageFont.truetype(str(path), f)
             widest = max([widest] + [font.getlength(l) for l in lines])
+            a_, d_ = font.getmetrics()  # libass 는 \fs 를 (위+아래 높이)로 맞춰서 PIL 보다 작게 그림
+            bw_ = max(bw_, max(font.getlength(l) for l in lines) * f / max(a_ + d_, 1))
             parts.append(f"{{\\fn{name}\\fs{f}\\bord{max(2, round(f * 0.08))}}}" + "\\N".join(lines))
+            boxh += len(lines) * f * 1.12
         if parts:  # 자막마다 위치(x, y)를 따로 정할 수 있음 (없으면 전체 기본 위치). 화면 밖으로 안 나가게
             half = widest / 2 + 4
             x = round(min(max(c.get("x", 0.5) * W, half), W - half)) if half * 2 < W else W // 2
             y = round(c.get("y", subs["y"]) * H)
+            if subs.get("bg", True):  # 옅은 검정 배경 (글자 덩어리를 감싸는 둥근 상자, 글자보다 먼저 그려 뒤에 깔림)
+                px, py = sizes[0] * 0.4, sizes[0] * 0.18
+                bw, bh = min(bw_ + 2 * px, W), boxh + 2 * py
+                x0, y0 = round(max(0, x - bw / 2)), round(y - bh / 2)
+                events.append(f"Dialogue: 0,{make_short.ass_time(c['s'])},{make_short.ass_time(c['e'])},Sub,,0,0,0,,"
+                              f"{{\\an7\\pos({x0},{y0})\\bord0\\shad0\\1c&H000000&\\1a&HA6&\\p1}}{_round_rect(round(bw), round(bh), round(sizes[0] * 0.25))}{{\\p0}}")
             events.append(f"Dialogue: 0,{make_short.ass_time(c['s'])},{make_short.ass_time(c['e'])},Sub,,0,0,0,,"
                           f"{{\\an5\\pos({x},{y})}}" + "\\N".join(parts))
     out.write_text(f"""[Script Info]
