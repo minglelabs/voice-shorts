@@ -244,7 +244,7 @@
   #subov .blk { position:absolute; left:0; right:0; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; }
   #subov .ln { pointer-events:auto; cursor:move; }
   #subov .blk.sel .ln { outline:1px dashed #fff; outline-offset:2px; }
-  #subov .bg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,.35); pointer-events:none; }
+  #subov .bg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,.35); pointer-events:none; z-index:-1; }
   #subov .ln { width:max-content; max-width:92%; text-align:center; text-wrap:balance; color:#fff; font-weight:700; line-height:1.25; transform-origin:center;
                paint-order:stroke fill; }
   #subov .ln[lang=ko], #subov .ln[lang=en] { word-break:keep-all; }
