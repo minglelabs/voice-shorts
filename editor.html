@@ -2370,7 +2370,10 @@ async function pollSubs() {
   $('cues').style.pointerEvents = busy ? 'none' : ''; $('cues').style.opacity = busy ? .5 : 1;
   $('sBar').style.width = (s.progress * 100).toFixed(1) + '%';
   $('sSt').className = s.status === 'error' ? 'err' : 'muted';
-  $('sSt').textContent = s.status === 'stt' ? `음성 인식 중 ${Math.floor(s.progress * 100)}% (처음엔 모델을 불러와서 조금 걸려요)`
+  $('sSt').textContent = s.status === 'stt' && s.phase === 'audio' ? '영상에서 소리 뽑는 중…'
+    : s.status === 'stt' && s.phase === 'wait' ? '다른 음성 인식 작업이 끝나길 기다리는 중…'
+    : s.status === 'stt' && s.phase === 'load' ? `음성 인식 모델 불러오는 중 ${Math.floor((s.load || 0) * 100)}%`
+    : s.status === 'stt' ? `음성 인식 중 ${Math.floor(s.progress * 100)}%`
     : s.status === 'translate' && s.lang === 'model' ? '번역 모델(Qwen) 켜는 중… 처음 한 번 1~2분' : s.status === 'translate' ? `${LN[s.lang] || ''} 번역 중 ${Math.floor(s.progress * 100)}%`
     : s.status === 'done' ? '완료! 아래에서 글자를 고칠 수 있어요' : s.status === 'error' ? '오류: ' + s.error : '';
   if (s.status === 'idle' && (subWas === 'stt' || subWas === 'translate')) {  // 서버가 다시 켜져서 작업이 사라짐
