@@ -73,6 +73,10 @@ scripts/service.sh install   # 백그라운드 서비스로 켜기 → http://lo
 - **확대/축소**: 타임라인에서 스크롤(트랙패드 좌우 스와이프는 좌우 이동), 아래 슬라이더, "맞추기"
 - **내보내기 · 다운로드**: 고른 화면 비율로 30fps mp4를 만들고 끝나면 자동으로 받습니다(`<프로젝트 이름>_<시각>.mp4`). 편집 내용은 자동 저장됩니다.
 
+## API로 쓰기 (다른 세션·스크립트)
+
+편집기 기능(영상 올리기, 자동 자막·번역, 텍스트, 워터마크, 내보내기)은 전부 `http://127.0.0.1:8000` HTTP API로 쓸 수 있습니다. 사용법은 [docs/API.md](docs/API.md), 처음부터 끝까지 돌아가는 예시는 [docs/api_example.py](docs/api_example.py), 자동 문서는 `/docs`.
+
 ## CLI로 쓰기
 ```bash
 .venv/bin/python make_short.py voice.m4a --thumb "AI에 대체될까|불안하다면"
