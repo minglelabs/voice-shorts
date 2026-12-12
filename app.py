@@ -655,7 +655,10 @@ def create_project(req: NewProject):
 
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
-    return _pload(pid)
+    p = _pload(pid)
+    if p.get("subs"):
+        p["subs"] = _subs(p)
+    return p
 
 
 @app.put("/api/projects/{pid}")
@@ -758,7 +761,9 @@ def detach_media(pid: str, mid: str):
 
 # ---------- 음성 트랙 · 자막 ----------
 LANGS = {"ko": "Korean (한국어)", "en": "English", "zh": "Simplified Chinese (简体中文)", "ja": "Japanese (日本語)"}
-SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": 0.72, "size": 1.0, "seg": "short", "show_src": True, "bg": True}
+SUB_FS = 0.064  # 자막 글자 크기: 짧은 변 대비
+SUB_Y = 0.8  # 자막 기본 세로 위치 (화면 위에서 80%)
+SUB_DEFAULT = {"src": "ko", "langs": ["zh", "en"], "cues": [], "on": True, "y": SUB_Y, "size": 1.0, "seg": "short", "show_src": True, "bg": True}
 SEGS = ("short", "medium", "long")  # 자막 한 덩어리 길이: 숏폼 / 보통 / 롱폼
 # 번역: OpenAI 호환 로컬 서버 (기본 = qwen-start 로 띄우는 Qwen3.8-27B llama-server)
 LLM_URL = os.environ.get("VOICE_SHORTS_LLM_URL", "http://127.0.0.1:11435/v1").rstrip("/")
@@ -774,7 +779,10 @@ subjobs = {}  # 프로젝트 id -> 자막 만들기 상태
 
 
 def _subs(p):
-    return {**SUB_DEFAULT, **(p.get("subs") or {})}
+    s = {**SUB_DEFAULT, **(p.get("subs") or {})}
+    if s["y"] == 0.72:  # 예전 기본 위치(0.72)를 그대로 쓰던 자막은 새 기본 위치로
+        s["y"] = SUB_Y
+    return s
 
 
 def _voice_out(p):
@@ -787,7 +795,7 @@ class SubsReq(BaseModel):
     langs: list[str] = []
     cues: list[dict] = []
     on: bool = True
-    y: float = 0.72
+    y: float = SUB_Y
     size: float = 1.0
     seg: str = "short"
     show_src: bool = True  # 원문 줄 보이기 (끄면 번역만)
@@ -1587,9 +1595,9 @@ def sub_order(subs):
 
 
 def sub_sizes(subs, W, H):
-    """언어별 글자 크기(px): 첫 줄 기준(원문을 끄면 첫 번역), 나머지는 0.78배."""
-    base = min(W, H) * 0.068 * subs["size"]
-    return [round(base if i == 0 else base * 0.78) for i in range(len(sub_order(subs)))]
+    """언어별 글자 크기(px): 원문·번역 모두 같은 크기 (짧은 변의 6.4% × 크기)."""
+    base = min(W, H) * SUB_FS * subs["size"]
+    return [round(base) for _ in sub_order(subs)]
 
 
 def _ass_color(hexc):
