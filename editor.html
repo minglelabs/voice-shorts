@@ -2248,7 +2248,7 @@ function toast(msg, ms = 1800) {
 // ---------- 음성 · 자막 ----------
 const va = $('va');
 let voice = null, mute = false;
-let subs = { src: 'ko', langs: ['zh', 'en'], cues: [], on: true, y: 0.72, size: 1, seg: 'short', show_src: true, bg: true };
+let subs = { src: 'ko', langs: ['zh', 'en'], cues: [], on: true, y: 0.8, size: 1, seg: 'short', show_src: true, bg: true };
 const LN = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
 function syncVoice(force) {  // 음성 트랙을 재생 위치에 맞춤
   if (!voice) return;
@@ -2449,7 +2449,7 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
   ov.innerHTML = '';
   if (i < 0) return;
   const c = subs.cues[i], [cw, ch] = canvasWH(), sc = $('screen').clientWidth / cw;
-  const base = Math.min(cw, ch) * 0.068 * subs.size * sc;
+  const base = Math.min(cw, ch) * 0.064 * subs.size * sc;
   const blk = document.createElement('div');
   blk.className = 'blk'; blk.style.top = (c.y != null ? c.y : subs.y) * 100 + '%';
   [...(subs.show_src === false ? [] : [subs.src]), ...subs.langs].forEach((l, j) => {
@@ -2457,7 +2457,7 @@ function drawSub(force) {  // 미리보기에 지금 자막 표시
     if (!t) return;
     const e = document.createElement('div');
     e.className = 'ln'; e.lang = l; e.textContent = t;
-    const fs = j ? base * 0.78 : base;
+    const fs = base;  // 원문·번역 같은 크기 (내보내기와 같게)
     e.style.fontSize = fs + 'px';
     e.style.webkitTextStroke = `${Math.max(2, fs * 0.16)}px #000`;
     blk.append(e);
