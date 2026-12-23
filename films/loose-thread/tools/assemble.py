@@ -29,9 +29,9 @@ with open(OUT + '/loose-thread.srt', 'w') as f: f.writelines(f"{i + 1}\n{ts(a, '
 if '--subs' in sys.argv: sys.exit(print(len(rows), 'subtitles'))
 miss = [s['id'] for s in L if not os.path.exists(f"{OUT}/shots/{s['id']}.mp4")]
 if miss: sys.exit(f'missing {len(miss)} shots: ' + ' '.join(miss[:20]))
-pic = f"pad=1920:1080:0:138:black,ass={OUT}/subs.ass"; col = ['-profile:v', 'high', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-r', '24', '-c:a', 'aac']; end = ['-movflags', '+faststart', '-shortest', '-metadata', 'title=LOOSE THREAD']
+pic = f"pad=1920:1080:0:138:black,ass={OUT}/subs.ass,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709"; col = ['-profile:v', 'high', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-r', '24', '-c:a', 'aac']; end = ['-movflags', '+faststart', '-shortest', '-metadata', 'title=LOOSE THREAD']
 def x264(pre, crf, rate): return ['-c:v', 'libx264', '-preset', pre, '-crf', str(crf), '-maxrate', f'{rate}M', '-bufsize', f'{rate * 2}M', *col]
 src = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', OUT + '/list.txt', '-i', OUT + '/audio/mix.wav']
 if draft: cmd = [*src, '-vf', pic + ',scale=960:540,format=yuv420p', '-map', '0:v', '-map', '1:a', *x264('veryfast', 24, 6), '-b:a', '192k', *end, OUT + '/draft.mp4']
-else: cmd = [*src, '-filter_complex', f'[0:v]{pic},format=yuv420p,split[a][b]', '-map', '[a]', '-map', '1:a', *x264('medium', 19, 26), '-b:a', '320k', *end, OUT + '/loose-thread.mp4', '-map', '[b]', '-map', '1:a', *x264('medium', 24, 7), '-b:a', '192k', *end, OUT + '/loose-thread-web.mp4']
+else: cmd = [*src, '-filter_complex', f'[0:v]{pic},format=yuv420p,split[a][b]', '-map', '[a]', '-map', '1:a', *x264('medium', 19, 26), '-b:a', '320k', *end, OUT + '/loose-thread.mp4', '-map', '[b]', '-map', '1:a', *x264('medium', 24, 7), '-b:a', '320k', *end, OUT + '/loose-thread-web.mp4']
 r = subprocess.run(cmd); sys.exit(r.returncode)
