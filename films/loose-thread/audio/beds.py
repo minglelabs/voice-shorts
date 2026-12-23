@@ -53,7 +53,7 @@ def amb(kind, d, sd=1):
         o = []
         for c in range(2):
             y = shaped(d, 4200, 2.4)[:n] * .34 + shaped(d, 700, 2.2)[:n] * .16
-            for f, p, g in ((2600, 60, .5), (4100, 90, .4), (1500, 18, .7), (900, 5, .9)): im = (dsp.R.random(n) < p / SR) * dsp.R.uniform(.2, 1, n); y += signal.oaconvolve(im, modal(.05, [f, f * 1.7], .006) * g)[:n] * .55
+            for f in np.exp(dsp.R.uniform(np.log(700), np.log(7000), 34)): im = (dsp.R.random(n) < 1.1e4 / f / SR) * dsp.R.uniform(.2, 1, n); y += signal.oaconvolve(im, bp(noise(.03), f * .7, f * 1.45) * ex(.03, .0035) * (1500 / f) ** .3)[:n] * .5  # many sizes of drop, so the rain never sings
             o.append(y)
         return np.stack(o)
     if kind == 'amb_wind': f1, f2 = smooth(d, sd + 1, .8), smooth(d, sd + 2, .8); return np.stack([shaped(d, lambda x: 220 + 620 * f(x), 1.5, lambda x: .35 + .65 * f(x))[:n] for f in (f1, f2)]) * 1.0

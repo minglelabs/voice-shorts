@@ -93,7 +93,7 @@ def calls(_):
 
 
 def vo(_):
-    y = np.zeros((2, N)); LOUD = {'m1': 3.5, 'm2': 3, 'r10': 4, 'j6': 4, 'r11': 4, 'j7': 4, 'h3': 1}; dsp.seed(9)
+    y = np.zeros((2, N)); LOUD = {'m1': 3.5, 'm2': 3, 'r10': 4, 'j6': 4, 'r11': 4, 'j7': 5, 'h3': 1, 't6': 3, 'j10': 2, 't9': 2}; dsp.seed(9)
     for v in J['vo']:
         _, x = wavfile.read(os.path.join(HERE, '..', 'out', 'voice', v['id'] + '.wav')); x = x.astype(float) / 32768; sc = next(s[0] for s in SCN if s[1] - .01 <= v['T'] < s[2]); rt, send = ROOM[sc]; g = db(LOUD.get(v['id'], 0)) * (v.get('g') or 1); x = np.concatenate([x, np.zeros(int(1.6 * SR))])
         if v.get('fx') == 'inside': x = lp(x, 1500, 2) * 1.5; x = x + .45 * np.roll(x, int(.021 * SR)) + .3 * np.roll(x, int(.037 * SR)); send = .5
