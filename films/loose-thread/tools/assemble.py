@@ -1,7 +1,11 @@
-"""python3 tools/assemble.py [--draft]   Joins the shots, letterboxes to 1920x1080, burns the subtitles, adds the mix.
+"""python3 tools/assemble.py [--draft | --phone]   Joins the shots, letterboxes to 1920x1080, burns the subtitles, adds the mix.
 Writes out/loose-thread.mp4 (master), out/loose-thread-web.mp4 (lighter) and out/loose-thread.srt."""
 import json, os, subprocess, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); OUT = ROOT + '/out'
+if '--phone' in sys.argv:  # under 30 MB for phones and chat apps, made from the finished master in two passes
+    for n, more in ((1, ['-an', '-f', 'null', os.devnull]), (2, ['-c:a', 'aac', '-b:a', '96k', '-af', 'alimiter=limit=.6:level=false:attack=3:release=60', '-movflags', '+faststart', '-metadata', 'title=LOOSE THREAD', OUT + '/loose-thread-phone.mp4'])):
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', OUT + '/loose-thread.mp4', '-vf', 'scale=960:540:flags=lanczos', '-c:v', 'libx264', '-preset', 'slower', '-b:v', '470k', '-maxrate', '1800k', '-bufsize', '3600k', '-pass', str(n), '-passlogfile', OUT + '/phone', *more], check=True)
+    sys.exit()
 L = json.load(open(OUT + '/shots.json')); J = json.load(open(OUT + '/cues.json')); draft = '--draft' in sys.argv
 for s, q in zip(L, J['shots']): assert s['id'] == q['id'] and abs(s['T0'] - q['T0']) < .002, ('sound and picture disagree at', s['id'])
 open(OUT + '/list.txt', 'w').writelines(f"file '{OUT}/shots/{s['id']}.mp4'\n" for s in L)
