@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>LOOSE THREAD lab</title><style>body{margin:0;background:#111}</style><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+const say=(m)=>fetch('/log',{method:'POST',body:String(m)}); addEventListener('error',e=>say('FAIL '+e.message+' '+(e.filename||'').split('/').pop()+':'+e.lineno)); addEventListener('unhandledrejection',e=>say('FAIL '+(e.reason?.stack||e.reason)));
+const ce=console.error; console.error=(...a)=>{ say('ERR '+a.map(String).join(' ').slice(0,1800)); ce(...a); }; const cw=console.warn; console.warn=(...a)=>{ say('WARN '+a.map(String).join(' ').slice(0,400)); cw(...a); };
+const q=new URLSearchParams(location.search); const m=await import('/src/lab/'+q.get('m')+'.js'); await m.default(document.getElementById('c'),q,say); await say('DONE');
+</script>

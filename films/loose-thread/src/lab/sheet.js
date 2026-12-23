@@ -1,0 +1,4 @@
+// Contact-sheet helper: draws many tiles into one PNG so a whole idea can be judged in one look.
+export class Sheet { constructor(cols, rows, w, h) { this.cv = document.createElement('canvas'); this.cv.width = cols * w; this.cv.height = rows * h; this.g = this.cv.getContext('2d'); this.w = w; this.h = h; this.cols = cols; this.i = 0; }
+  add(src, label) { const x = (this.i % this.cols) * this.w, y = Math.floor(this.i / this.cols) * this.h; this.g.drawImage(src, x, y, this.w, this.h); if (label) { this.g.font = 'bold 15px Menlo'; this.g.fillStyle = '#000'; this.g.fillText(label, x + 7, y + 18); this.g.fillStyle = '#ffe14d'; this.g.fillText(label, x + 6, y + 17); } this.i++; }
+  async save(f, type = 'image/jpeg') { const b = await new Promise(r => this.cv.toBlob(r, type, .9)); await fetch('/png?f=' + encodeURIComponent(f), { method: 'POST', body: b }); } }
