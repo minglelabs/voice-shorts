@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { World } from '../engine/world.js';
 import { buildStation, buildTrain } from '../sets/station.js';
-import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1 } from '../engine/math.js';
+import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1, rack } from '../engine/math.js';
 import { prop, box, mat, sign } from '../engine/kit.js';
 import { aimQuat } from '../engine/rig.js';
 import * as C from './cast.js';
@@ -24,7 +24,7 @@ export function shots(L) {
     s('a1_boots', 0, 3.3, { p: [[0, [2.75, .16, -10.9]], [3.3, [2.55, .22, -10.2]]], at: [[0, [3.35, .30, -12]], [3.3, [3.3, .42, -12]]], fov: 36, ap: .010, focus: [3.4, .2, -12] }, { vo: [['h1', 1.2]], weave: (u) => ({ c: [3.4, 0, -12], r: .25 + 26 * ease.in3(clamp((u - 1.0) / 2.6)), w: .5 + 1.2 * ss(1, 3, u), a: 1, inv: true }), post: (u) => ({ fade: 1 - ss(0, .35, u), bloom: lerp(.22, .5, ss(1.6, 3, u)), exposure: lerp(.42, 1, ss(1.3, 2.8, u)) }), env: { fog: [.03, .02, .03, .004], vol: { density: 0, halo: .004 } }, shake: [[.92, .35]] }),
     s('a2_rise', 3.3, 2.5, { p: [[0, [2.5, .7, -9.5]], [2.5, [2.62, 1.66, -9.7]]], at: [[0, [3.4, .9, -12]], [2.5, [3.36, 1.56, -12]]], fov: 34, ap: .012, focus: (u, w) => RH(w) }, { weave: (u) => ({ c: [3.4, 0, -12], r: 26 + 60 * u, w: 3, a: 1, inv: true }) }),
     s('a3_wide', 5.8, 2.9, { p: [[0, [6.9, 2.6, 4.2]], [2.9, [6.5, 2.35, 3.4]]], at: [[0, [2.4, 1.0, -9]], [2.9, [2.5, 1.1, -8]]], fov: 40 }, { vo: [['r1', .25], ['h2', 1.55]] }),
-    s('a4_courier', 8.7, 2.1, { p: (u, w) => { const h = RH(w); return [h.x + .42, h.y + .20, h.z - 1.05]; }, at: (u, w) => [lerp(4.0, 5.2, .5), 1.40, 6], fov: 32, ap: .020, focus: (u, w) => u < .7 ? RH(w) : [5.6, 1.4, 9.6] }),
+    s('a4_courier', 8.7, 2.1, { p: (u, w) => { const h = RH(w); return [h.x + .42, h.y + .20, h.z - 1.05]; }, at: (u, w) => [lerp(4.0, 5.2, .5), 1.40, 6], fov: 32, ap: .020, focus: (u, w) => rack(RH(w), [5.6, 1.4, 9.6], ss(.50, 1.0, u), .14) }),
     s('a5_walk', 10.8, 1.9, { p: (u, w) => { const h = RH(w); return [.62, 1.06, h.z + .55]; }, at: (u, w) => { const h = RH(w); return [h.x, 1.22, h.z + .18]; }, fov: 40, ap: .012, focus: (u, w) => RH(w) }),
     s('b1_mother', 12.7, 1.9, { p: [[0, [.10, 1.22, 6.15]], [2.5, [.28, 1.14, 5.95]]], at: [[0, [1.58, 1.16, 4.45]], [2.5, [1.58, 1.10, 4.40]]], fov: 42, ap: .008, focus: (u, w) => MH(w) }),
     s('b1b_baby', 14.0, 1.2, { p: [[0, [-.16, .70, 4.40]], [1.2, [-.08, .72, 4.39]]], at: (u, w) => { const b = w.get('baby').b; const h = b.P[b.bi.head]; return [h.x, h.y - .05, h.z]; }, fov: 30, ap: .005, focus: (u, w) => w.get('baby').b.P[w.get('baby').b.bi.head] }, { post: { exposure: .74 } }),

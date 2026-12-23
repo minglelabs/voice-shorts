@@ -39,3 +39,5 @@ export function path(keys, t) {
   const p1 = keys[i], p2 = keys[i + 1], p0 = keys[Math.max(0, i - 1)], p3 = keys[Math.min(n - 1, i + 2)]; const h = p2[0] - p1[0], u = (t - p1[0]) / h, u2 = u * u, u3 = u2 * u;
   return p1[1].map((a, j) => { const b = p2[1][j]; const m1 = i > 0 ? (b - p0[1][j]) / (p2[0] - p0[0]) * h : (b - a), m2 = i < n - 2 ? (p3[1][j] - a) / (p3[0] - p1[0]) * h : (b - a); return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * m2; });
 }
+/** Focus pull from a to b that moves evenly in blur rather than in metres. r = distance to a / distance to b. */
+export const rack = (a, b, k, r = 1) => { const P = (q) => (q.isVector3 ? q.clone() : V(...q)); return P(a).lerp(P(b), k * r / (1 - k + k * r)); };

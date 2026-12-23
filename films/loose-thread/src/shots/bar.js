@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { World } from '../engine/world.js';
 import { buildBar, BAR } from '../sets/bar.js';
-import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1 } from '../engine/math.js';
+import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1, rack } from '../engine/math.js';
 import { prop, props, box, cyl, plane, mat, sign, canvasTex } from '../engine/kit.js';
 import { envMat, L_AO, L_KEY } from '../engine/core.js';
 import { aimQuat } from '../engine/rig.js';
@@ -20,7 +20,7 @@ export function plan(L) {
   add('f4_sit', 1.3 + L('j2') + .35, { p: [[0, [.55, 1.40, -5.52]], [3.6, [.55, 1.42, -5.35]]], at: [.55, 1.26, -3.4], fov: 46, ap: .008, focus: [.55, 1.4, -3.65] }, { vo: [['j2', 1.25]] });
   add('f5_ravel', .25 + L('r3') + .35, { p: [[0, [-.18, 1.52, -5.05]], [2, [-.12, 1.52, -4.98]]], at: F('ravel', -.03, -.02), fov: 26, ap: .012, focus: F('ravel') }, { vo: [['r3', .22]] });
   add('f6_joon', .3 + L('j3') + .55, { p: [[0, [1.18, 1.46, -5.0]], [2, [1.12, 1.46, -4.95]]], at: F('joon', .03, -.03), fov: 26, ap: .012, focus: F('joon') }, { vo: [['j3', .3]] });
-  add('f7_two', .2 + L('r4') + .6, { p: [[0, [-.55, 1.56, -2.35]], [3.8, [-.30, 1.53, -2.55]]], at: F('ravel', -.12, -.04), fov: 32, ap: .012, focus: (u, w) => u < 2.7 ? head(w, 'ravel') : head(w, 'ravel') }, { vo: [['r4', .2]] });
+  add('f7_two', .2 + L('r4') + .6, { p: [[0, [-.55, 1.56, -2.35]], [3.8, [-.30, 1.53, -2.55]]], at: F('ravel', -.12, -.04), fov: 32, ap: .012, focus: (u, w) => head(w, 'ravel') }, { vo: [['r4', .2]] });
   add('f8_who', .5 + L('j4') + .35, { p: [[0, [1.0, 1.46, -4.95]], [1.6, [.94, 1.46, -4.88]]], at: F('joon', .02, -.03), fov: 24, ap: .012, focus: F('joon') }, { vo: [['j4', .5]] });
   add('f9_name', .3 + L('r5') + .25, { p: [[0, [.12, 1.50, -4.92]], [3, [.24, 1.50, -4.80]]], at: F('ravel', -.02, -.02), fov: 25, ap: .012, focus: F('ravel') }, { vo: [['r5', .3]] });
   add('g1_pluck', 1.25, { p: [[0, [.10, 1.44, -4.60]], [1.25, [.14, 1.44, -4.56]]], at: (u, w) => w.pq || w.pluck(), fov: 25, ap: .006, focus: (u, w) => w.pluck() }, { post: (u) => ({ warp: u > .78 ? [.5, .5, (u - .78) * 2.0, .05 * Math.exp(-(u - .78) * 5)] : [.5, .5, 0, 0], sat: lerp(1.1, .5, ss(.7, .8, u)) }) });
@@ -30,7 +30,7 @@ export function plan(L) {
   add('g4_stand', 1.0, { p: [[0, [-3.65, .16, .95]], [1, [-3.55, .17, 1.05]]], at: [-2.72, .10, -.02], fov: 34, ap: .006, focus: [-2.7, .05, .1] }, { weave: (u) => thread(u, { r: 60 }), env: { fog: [.010, .003, .006, .03], fogH: [0, 0, 0, 1], vol: { density: 0, noise: .5, range: 10, halo: 0 } }, post: { bloom: .42, exposure: 1.05 } });
   add('g5_away', L('r6') + .35 - 3.75, { p: [[0, [2.35, 1.50, 1.15]], [1.6, [2.25, 1.52, 1.05]]], at: (u, w) => head(w, 'x7'), fov: 27, ap: .008, focus: (u, w) => head(w, 'x7') }, { weave: (u) => thread(u, { r: 60 }), env: { fog: [.010, .003, .006, .03], fogH: [0, 0, 0, 1], vol: { density: 0, noise: .5, range: 10, halo: 0 } }, post: { bloom: .42, exposure: 1.05 } });
   add('g6_cloth', 2.95, { p: [[0, [.35, 1.62, -1.15]], [2.95, [.50, 1.62, -1.75]]], at: [[0, [.58, 1.62, -4.4]], [2.95, [.55, 1.66, -4.4]]], fov: 40, ap: .004, focus: [.55, 1.6, -4.45] }, { vo: [['r7', .15]], weave: (u) => thread(u, { r: 60 }), env: { fog: [.010, .003, .006, .03], fogH: [0, 0, 0, 1], vol: { density: 0, noise: .5, range: 10, halo: 0 } }, post: { bloom: .42, exposure: 1.05 } });
-  add('g7_tear', L('r7') + .55 - 2.95, { p: [[0, [.52, 1.62, -5.45]], [1.8, [.46, 1.62, -5.25]]], at: [[0, [.42, 1.61, -4.4]], [1.8, [.38, 1.61, -4.0]]], fov: 34, ap: .006, focus: (u, w) => u < .6 ? [.42, 1.6, -4.5] : head(w, 'joon') }, { weave: (u) => thread(u, { r: 60 }), env: { fog: [.010, .003, .006, .03], fogH: [0, 0, 0, 1], vol: { density: 0, noise: .5, range: 10, halo: 0 } }, post: { bloom: .42, exposure: 1.05 } });
+  add('g7_tear', L('r7') + .55 - 2.95, { p: [[0, [.52, 1.62, -5.45]], [1.8, [.46, 1.62, -5.25]]], at: [[0, [.42, 1.61, -4.4]], [1.8, [.38, 1.61, -4.0]]], fov: 34, ap: .006, focus: (u, w) => rack([.42, 1.6, -4.5], head(w, 'joon'), ss(.45, .90, u), .45) }, { weave: (u) => thread(u, { r: 60 }), env: { fog: [.010, .003, .006, .03], fogH: [0, 0, 0, 1], vol: { density: 0, noise: .5, range: 10, halo: 0 } }, post: { bloom: .42, exposure: 1.05 } });
   add('g8_quilt', 2.6, { p: [[0, [0, 2.2, 4]], [2.6, [.6, 8.5, 13]]], at: [[0, [0, 0, .5]], [2.6, [0, 0, -9]]], fov: 44 }, { w: 'quilt', t: 0, vo: [['r7b', .1]] });
   add('g9_help', L('r7b') + .75 - 2.6, { p: [[0, [.28, 1.50, -4.80]], [1.4, [.34, 1.50, -4.70]]], at: F('ravel', -.02, -.02), fov: 25, ap: .012, focus: F('ravel') }, { weave: (u) => thread(u, { r: lerp(9, -.6, ease.io(clamp((u - .35) / .8))), w: .8 }) });
   P.thaw = P.g9_help + .55;

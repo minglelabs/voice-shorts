@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { World } from '../engine/world.js';
 import { buildBar, BAR } from '../sets/bar.js';
-import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1 } from '../engine/math.js';
+import { V, Q, D2R, clamp, lerp, ss, rng, ease, frameQuat, curve, fbm1, rack } from '../engine/math.js';
 import { prop, props, box, boxes, cyl, mat } from '../engine/kit.js';
 import { envMat, L_AO, L_KEY } from '../engine/core.js';
 import { aimQuat } from '../engine/rig.js';
@@ -63,7 +63,7 @@ export function shots(L) {
     // 7. quiet
     s('w1_snow', 40.7, 2.2, { p: [[0, [-2.0, 1.32, 1.9]], [2.2, [-2.3, 1.36, 1.6]]], at: [-3.1, 1.22, -1.2], fov: 40, hand: .4 }),
     s('w2_smile', 42.25, 1.35, { p: [[0, [-2.55, 1.56, -1.95]], [1.35, [-2.62, 1.56, -1.88]]], at: (u, w) => { const h = HD(w, 'ravel'); return [h.x, h.y - .03, h.z]; }, fov: 27, ap: .012, focus: (u, w) => HD(w, 'ravel'), hand: .4 }),
-    s('w3_rise', 43.0, 1.05, { p: [[0, [-7.35, .92, 1.95]], [1.05, [-7.25, 1.02, 1.85]]], at: [-4.3, 1.22, -.7], fov: 38, ap: .010, focus: (u) => u < .45 ? [-3.9, 1.3, -1.1] : [-6.3, 1.2, .9], hand: .7 }),
+    s('w3_rise', 43.0, 1.05, { p: [[0, [-7.35, .92, 1.95]], [1.05, [-7.25, 1.02, 1.85]]], at: [-4.3, 1.22, -.7], fov: 38, ap: .010, focus: (u) => rack([-3.9, 1.3, -1.1], [-6.3, 1.2, .9], ss(.30, .62, u), 3), hand: .7 }),
     s('w4_jump', [[0, 43.62], [.30, 43.90], [1.45, 44.15], [1.95, 44.42]], 1.95, { p: [[0, [-4.6, 1.15, -3.35]], [1.95, [-4.75, 1.2, -3.15]]], at: [[0, [-3.9, 1.22, -1.1]], [1.0, [-4.35, 1.25, -.95]], [1.95, [-4.2, 1.2, -.95]]], fov: 42, hand: .6 }, { frames: [{ t: 1.32, d: 1 / 12, duo: 1, duoA: HIT, duoB: RED }, { t: 1.32 + 1 / 12, d: 1 / 24, duo: 1, invert: 1, duoA: HIT, duoB: RED }], shake: [[1.32, .8, 3]] }),
     s('w5_fire', 44.44, .85, { p: [[0, [-5.55, 1.50, .02]], [.85, [-5.45, 1.50, -.04]]], at: (u, w) => { const h = HD(w, 'ravel'); return [h.x, h.y - .03, h.z]; }, fov: 32, ap: .010, focus: (u, w) => HD(w, 'ravel') }, { shake: [[.18, .4], [.32, .4]] }),
     s('w6_down', [[0, 44.74], [.9, 45.6]], .95, { p: [-5.2, .55, 2.0], at: [-6.4, .85, .85], fov: 44 }, { shake: [[.05, .3]] }),
