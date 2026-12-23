@@ -28,4 +28,4 @@ Node, Python(numpy, scipy), ffmpeg, Chrome, Blender가 필요합니다. 순서�
 - `src/engine/`: 렌더러(한 프레임을 여러 번 겹쳐 모션 블러·심도·그림자 처리), 자체 리그, 천, 파티클
 - `src/sets/`, `src/shots/`: 세트와 207개 컷. 컷 목록은 순수 데이터이고 `src/film.js`가 순서를 정합니다
 - `audio/`: `sfx.py` 효과음, `beds.py` 공간음과 군중, `compose.py` 악보, `mix.py` 믹스
-- `src/lab/`, `lab.html`: 컷을 콘택트 시트로 뽑아 보는 도구
+- `src/lab/`, `lab.html`: 컷을 콘택트 시트로 뽑아 보는 도구와 움직임 검사. 예: `node tools/chrome.mjs "/lab.html?m=heads&s=fight"`(한 프레임에 너무 빨리 도는 고개), `m=jumps`(순간이동하는 몸과 손), `m=drift`(시간이 지나며 어긋나는 자세)

@@ -1,0 +1,9 @@
+// Plays shots at 24 fps and lists visible bodies whose hips or hands cover too much ground in a single frame compared with the frames around it (?s=scene,scene)
+import { timeline, open } from '../film.js'; import { ShotPlayer } from '../engine/world.js'; import { D2R } from '../engine/math.js';
+export default async function (cv, q, say) { const tl = await timeline(), out = []; let n = 0;
+  for (const sc of q.get('s').split(',')) { const S = tl.shots.filter(s => s.scene === sc), { worlds } = await open(null, tl, S), P = new ShotPlayer(null, worlds);
+    for (const s of S) { const w = worlds[s.w]; P.enter(s); const H = new Map(), N = Math.round(s.dur * 24); n++;
+      for (let f = 0; f < N; f++) { P.pose(s, f / 24); const cam = w.camera; cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+        for (const a of w.actors) { const b = a.b; if (!H.has(a)) H.set(a, []); const T = H.get(a); if (!b.visible || a.rag || a.dead) { T.push(null); continue; } const g = (k) => b.P[b.bi[k]].clone(), hips = g('hips'), chest = g('chest'); const p = chest.clone().project(cam), d = chest.distanceTo(cam.position), size = 1.75 / (d * 2 * Math.tan(cam.fov * D2R / 2)); const seen = Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.3 && p.z < 1 && size > .15; T.push({ hips, L: g('handL').sub(chest), R: g('handR').sub(chest), seen, size }); } }
+      for (const [a, T] of H) for (const [k, lim] of [['hips', .45], ['L', .62], ['R', .62]]) for (let f = 1; f < T.length; f++) { if (!T[f] || !T[f - 1] || !(T[f].seen || T[f - 1].seen)) continue; const v = T[f][k].distanceTo(T[f - 1][k]); const near = [f - 1, f + 1].filter(i => T[i] && T[i - 1]).map(i => T[i][k].distanceTo(T[i - 1][k])); if (v > lim && v > 2.6 * Math.max(.02, ...near)) out.push(`${s.id}@${f} ${a.name || 'x'}.${k} ${v.toFixed(2)}m (around ${Math.max(0, ...near).toFixed(2)}) ${(T[f].size * 100).toFixed(0)}%`); } } }
+  await say(`${q.get('s')}: ${n} shots, jumps ${out.length}: ${out.join(', ') || 'none'}`); }
