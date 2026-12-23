@@ -36,7 +36,7 @@ export function envMat(body = '', o = {}) {
       uPar2: { value: new THREE.Vector4(...(o.par2 || [0, 0, 0, 0])) }, uTex: { value: o.tex || null }, uOutline: { value: 0 },
     },
     side: o.side ?? THREE.FrontSide, transparent: !!o.transparent, depthWrite: o.depthWrite ?? !o.transparent,
-    blending: o.blending ?? THREE.NormalBlending, defines: { ...(o.vcol ? { VCOL: 1 } : {}) },
+    blending: o.blending ?? THREE.NormalBlending, defines: { ...(o.vcol ? { VCOL: 1 } : {}), ...(o.noweave ? { NOWEAVE: 1 } : {}) },
   });
   envCache.set(key, m.fragmentShader);
   return m;

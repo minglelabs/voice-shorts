@@ -4,9 +4,9 @@ import { skirt, tail } from '../engine/cloth.js';
 import { V, Q, D2R, frameQuat, rng, fbm1 } from '../engine/math.js';
 import { prop } from '../engine/kit.js';
 export const COL = { coat: 0x262b4d, red: 0xd4232c, ivory: 0xb9b19e };
-export async function ravel(w, o = {}) { const a = await w.body('ravel', { name: 'ravel', face: 'ravel', seed: 2, ...o }); const b = a.b, ch = { uChar: b.u.uChar, uSelfWeave: b.u.uSelfWeave };
+export async function ravel(w, o = {}) { const a = await w.body('ravel', { name: 'ravel', face: 'ravel', seed: 2, ...o }); const b = a.b, ch = { uChar: b.u.uChar, uSelfWeave: b.u.uSelfWeave, uLoose: b.u.uLoose }; b.u.uLoose.value = 1;
   a.coat = w.cloth(skirt(b, { len: .74, color: COL.coat, lining: 0x8f1a22, ...ch, wind: o.wind }), a); a.tailA = w.cloth(tail(b, 'chest', [.02, 1.47, -.115], { len: o.tail ?? 1.25, color: COL.red, ...ch, wind: o.wind }), a); a.tailB = w.cloth(tail(b, 'chest', [-.06, 1.46, -.110], { len: (o.tail ?? 1.25) * .8, w: .15, color: 0xb81c26, ...ch, wind: o.wind }), a); if (o.guns) { a.gunR = w.give(a, 'R', 'pistol'); a.gunL = w.give(a, 'L', 'pistol'); } return a; }
-export async function joon(w, o = {}) { const a = await w.body('joon', { name: 'joon', face: 'joon', seed: 5, ...o }); return a; }
+export async function joon(w, o = {}) { const a = await w.body('joon', { name: 'joon', face: 'joon', seed: 5, ...o }); a.b.u.uLoose.value = 1; return a; }
 /** the loose thread at his cuff */
 export function cuffThread(w, a, o = {}) { const sd = o.hand || 'L', b = a.b; const h = b.J['hand' + sd], f = b.J['foreArm' + sd]; const p = h.clone().lerp(f, .10); return w.cloth(tail(b, 'hand' + sd, [p.x, p.y - .015, p.z], { len: o.len ?? .30, w: .0065, cols: 2, rows: 14, color: 0xff2a2a, lining: 0xff2a2a, spec: .2, bend: .02, drag: 2.4, pinch: 1, outline: .4, when: o.when, colliders: () => [] }), a); }
 export async function tailor(w, o = {}) { const a = await w.body('tailor', { name: 'tailor', face: 'tailor', seed: 9, ...o }); a.coat = w.cloth(skirt(a.b, { len: .62, gap: 70, color: COL.ivory, lining: 0x8f1d26, uChar: a.b.u.uChar, uSelfWeave: a.b.u.uSelfWeave, wind: o.wind }), a); if (o.blades) { a.bladeR = w.give(a, 'R', 'bladeA'); a.bladeL = w.give(a, 'L', 'bladeB'); } return a; }
@@ -20,3 +20,6 @@ const TINT = [[0x5d6b80, 0x2f3745, 0x20222b], [0x8b4a3c, 0x35363f, 0x241d1c], [0
 export async function extra(w, type, i, o = {}) { const r = rng(i * 17 + 3); const T = TINT[Math.floor(r() * TINT.length)]; const a = await w.body(type, { name: 'x' + i, face: 'crowd', faceRes: 256, seed: i * 1.7 + .3, tintA: T[0], tintB: T[1], tintC: T[2], skin: SKIN[Math.floor(r() * SKIN.length)], pat: [Math.floor(r() * 4), 1, 0, r() * 9], scale: .95 + r() * .10, ...o }); return a; }
 /** applause, a little out of step with everybody else */
 export const clap = (seed, rate = 4.2) => (t) => { const x = .5 + .5 * Math.sin(t * rate * 6.283 * (1 + .12 * Math.sin(seed * 7)) + seed * 5); const g = .05 + .115 * Math.pow(x, 1.5); return { lh: [g, -.12 + .02 * Math.sin(seed), .33], rh: [-g, -.12, .33], lp: [.8, -.7, -.1], rp: [-.8, -.7, -.1], lc: 'flat', rc: 'flat' }; };
+
+/** the Tailor's pin, left in the denim that morning. It is there in every scene, for anyone who looks */
+export function pinned(w, a, on = () => true) { const pin = prop('pin'); w.add(pin); w.pin = pin; w.tick((t) => { pin.position.copy(a.b.bonePoint('chest', V(.13, 1.44, .05).multiplyScalar(a.b.k))); pin.rotation.set(-.9, a.b.yaw * D2R, 0); pin.visible = on(t) && a.b.visible; pin.scale.setScalar(1.25); }); return pin; }

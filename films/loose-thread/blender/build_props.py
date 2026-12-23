@@ -209,7 +209,7 @@ g.extrude([(-.22, .40), (.20, .34), (.30, .40), (.30, .46), (.18, .43), (-.14, .
 g.box((0, .335, .02), (.34, .05, .34), '#3e3350', .05, .02); g.box((.10, .48, .245), (.12, .09, .02), '#c9a04a', .05, .006, rot=R('X', -30)); g.box((-.12, .70, -.265), (.11, .11, .02), '#7a9a6b', .05, .006, rot=R('X', 32))
 hood = []
 for i in range(7):
-    a = math.radians(8 + i * 17); hood.append([(math.cos(t) * .225, .60 + math.sin(a) * .40 * (.35 + .65 * math.sin(t)) * 1.0, -.25 + math.cos(a) * .42 * (.25 + .75 * math.sin(t))) for t in [math.pi * j / 14 for j in range(15)]])
+    a = math.radians(66 + i * 15); hood.append([(math.cos(t) * .225, .60 + math.sin(a) * .40 * (.35 + .65 * math.sin(t)) * 1.0, -.25 + math.cos(a) * .42 * (.25 + .75 * math.sin(t))) for t in [math.pi * j / 14 for j in range(15)]])
 bm = bmesh.new(); V_ = [[bm.verts.new(p) for p in r] for r in hood]
 for r0, r1 in zip(V_, V_[1:]):
     for j in range(14):

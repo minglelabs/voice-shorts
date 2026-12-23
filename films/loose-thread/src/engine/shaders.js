@@ -87,8 +87,15 @@ vec3 weaveLook(vec3 rp, vec3 rn, vec3 vdir, vec3 wn, float dens){
   vec3 c=red*wa*(.20+2.2*pa)*(over>.5?1.:.45)+gold*we*(.10+1.5*pe)*(over>.5?.45:1.);
   c=mix((red*.18+gold*.10)*(.35+pa+pe),c,fade);
   float fr=pow(1.-clamp(abs(dot(vdir,wn)),0.,1.),2.2);
-  c+=mix(red,gold,.35)*fr*1.5;
-  return c;
+  c+=mix(red,gold,.35)*fr*.8;
+  return c*.80;
+}
+// Rooms are thinner than people: a few running lines on black.
+vec3 weaveRoom(vec3 rp, vec3 rn){
+  vec3 a=abs(rn); vec2 uv = a.y>a.x&&a.y>a.z? rp.xz : (a.x>a.z? rp.zy : rp.xy); uv*=7.; vec2 id=floor(uv), f=fract(uv)-.5; vec2 aw=fwidth(uv)+1e-4; float fade=clamp(1.3-max(aw.x,aw.y)*1.2,0.,1.);
+  float sa=step(.52,h11(id.x*1.31+2.)), se=step(.60,h11(id.y*2.17+5.)); float wa=(1.-smoothstep(.035,.035+aw.x*1.3+.03,abs(f.x)))*sa, we=(1.-smoothstep(.035,.035+aw.y*1.3+.03,abs(f.y)))*se;
+  float pa=pow(.5+.5*sin(uv.y*.21-uTime*(2.+3.*h11(id.x))+h11(id.x*1.7)*40.),14.), pe=pow(.5+.5*sin(uv.x*.17+uTime*(2.+3.*h11(id.y+9.))+h11(id.y*2.3)*40.),14.);
+  vec3 red=vec3(1.,.05,.045), gold=vec3(1.,.48,.10); vec3 c=red*wa*(.13+1.7*pa)+gold*we*(.05+1.0*pe); float d=length(rp-uCamPos); return mix((red*.7+gold*.3)*.035,c,fade)/(1.+d*d*.012);
 }
 // returns 1 where the weave is showing; e = glowing rim of the ripple
 float weaveMask(vec3 wp, out float e){
@@ -156,7 +163,7 @@ uniform float uOutline; uniform vec3 uInk;
 uniform vec4 uChar;   // hit flash, dissolve, wetness, dim
 uniform vec4 uSeam;   // seam progress etc
 uniform vec3 uOwnRim;
-uniform float uSelfWeave;
+uniform float uSelfWeave,uLoose;
 out vec4 oC;
 float dash(float u, float n, float duty){ return step(fract(u*n),duty); }
 float ln(float d, float w){ float a=fwidth(d); return 1.-smoothstep(w-a,w+a,abs(d)); }
@@ -166,7 +173,7 @@ void main(){
   vec3 v=normalize(uCamPos-vW);
   int mt=int(vMat.x+.5); int pid=int(vMat.z+.5);
   vec3 base=vCol.rgb; float spec=vMat.y/255.; float emis=0.; float ao=vCol.a; vec3 em=vec3(0.);
-  float edge; float wm=weaveMask(vW,edge); wm=max(wm,uSelfWeave);
+  float edge; float wm=weaveMask(vW,edge); wm=max(wm*(1.-uLoose),uSelfWeave); edge*=1.-uLoose*.7;
   if(uChar.y>0.){ // coming undone: horizontal rows of stitches disappear
     float row=floor(vR.y*150.); float k=vn2(vec2(row*.37,vR.x*14.+vR.z*14.))*.55+h11(row)*.45;
     if(k<uChar.y) discard;
@@ -273,6 +280,9 @@ void main(){
   if(vS>=0.){ float q=vS; if(q>1.5){ em+=vC*uColor*3.; q=0.; } spec=q*.9; gloss=mix(14.,70.,q); if(q>.65){ vec3 r=reflect(-v,n); float e=smoothstep(.25,.75,vn3(r*2.4+vW*.5)); base*=.55+.9*e; em+=base*(uSky*.55+uKeyCol*.10)*e*(q-.5); } }
   surf(base,n,spec,gloss,em,refl,alpha,ao);
   float edge; float wm=weaveMask(vW,edge);
+#ifdef NOWEAVE
+  wm=0.; edge=0.;
+#endif
   vec3 L; float att=keyAtt(vW,L); float ndl=dot(n,L);
   float sh=att>0.?keyShadow(vW,normalize(vN)):0.;
   float br=(vn3(vW*2.3)-.5)*.16+(vn3(vW*9.)-.5)*.07;           // brushy light edge
@@ -293,7 +303,7 @@ void main(){
     c=mix(c,r,clamp(refl*fr*uReflAmt,0.,.92));
   }
   c+=em;
-  if(wm>0.||edge>0.){ vec3 wv=weaveLook(vW,normalize(vN),v,n,11.); c=mix(c,wv*.62,wm); c+=vec3(1.,.42,.12)*edge*.42; if(wm>.5) alpha=max(alpha,.0); }
+  if(wm>0.||edge>0.){ vec3 wv=weaveRoom(vW,normalize(vN)); c=mix(c,wv,wm); c+=vec3(1.,.42,.12)*edge*.42; if(wm>.5) alpha=max(alpha,.0); }
   oC=vec4(fogApply(c,vW),alpha);
 }`;
 
