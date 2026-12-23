@@ -179,6 +179,11 @@ void main(){
     if(k<uChar.y) discard;
     float e2=smoothstep(uChar.y+.10,uChar.y,k); em+=vec3(1.,.82,.55)*e2*1.6;
   }
+  if(uChar.y<0.){ // only the hem is going: rows drop from the bottom edge of a skirt upwards
+    float q=1.-vR.y/3., row=floor(vR.y*26.); float k=q/(.35+1.25*vn2(vec2(row*.61,vR.x*2.6)));
+    if(k<-uChar.y) discard;
+    em+=vec3(1.,.16,.08)*smoothstep(-uChar.y+.055,-uChar.y,k)*.55;
+  }
   if(uOutline>0.){
     vec3 ink=mix(uInk,base*.10,.35);
     vec3 c=ink*(uSky*.6+.25);
