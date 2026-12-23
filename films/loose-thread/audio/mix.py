@@ -6,6 +6,7 @@ import warnings; warnings.filterwarnings('ignore', message='Chunk')
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.io import wavfile
+from scipy.signal import resample_poly
 from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import dsp, sfx, beds, score, compose  # noqa: E401,E402
@@ -135,7 +136,9 @@ def follow(x, a=.05, r=.35, h=240):
     return np.interp(np.arange(N), np.arange(len(o)) * h, o)
 
 
-def limit(y, c, w=.004): k = int(w * SR) | 1; p = np.abs(y).max(0); g = np.minimum(1, c / np.maximum(maximum_filter1d(p, k), 1e-9)); g = uniform_filter1d(minimum_filter1d(g, k), k); return y * g
+def limit(y, c, w=.004):
+    k = int(w * SR) | 1; p = np.maximum(*[np.abs(resample_poly(q, 4, 1)).reshape(-1, 4).max(1) for q in y])  # true peaks, between the samples too
+    g = np.minimum(1, c / np.maximum(maximum_filter1d(p, k), 1e-9)); g = uniform_filter1d(minimum_filter1d(g, k), k); return y * g
 
 
 def lufs(p): e = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', p, '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True).stderr; s = e[e.rindex('Summary'):]; return [float(re.search(k + r':\s+(-?[\d.]+)', s).group(1)) for k in ('I', 'LRA', 'Peak')]

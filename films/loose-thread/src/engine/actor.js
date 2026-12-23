@@ -39,11 +39,11 @@ export class Actor {
   /** sample at scene time t */
   update(t, dt) {
     const b = this.b, K = this.keys; if (!K.length) return; const r = this.root(t); const pose = {};
-    for (const ch of CH3) pose[ch] = this.channel(ch, t + (LAG[ch] || 0));
+    for (const ch of CH3) pose[ch] = this.channel(ch, t + (LAG[ch] || 0)).slice();  // a copy: what follows adds to it, and the pose library is shared
     const i = r.i, a = K[i], c = K[Math.min(i + 1, K.length - 1)]; const raw = r.raw, u = E(c.pe || c.e)(raw); const pa = this.poseOf(a, t), pc = this.poseOf(c, t); pose.air = 0; const s = b.k * b.scale;
     for (const h of ['lh', 'rh']) { const tt = t + (LAG[h] || 0); pose[h] = this.channel(h, tt); // swing hands on arcs around the shoulder
       const i2 = this.seg(clamp(tt, K[0].t, K[K.length - 1].t)); const A = this.poseOf(K[i2], tt)[h], C = this.poseOf(K[Math.min(i2 + 1, K.length - 1)], tt)[h]; const sx = h === 'lh' ? .16 : -.16; const la = Math.hypot(A[0] - sx, A[1], A[2]), lc = Math.hypot(C[0] - sx, C[1], C[2]); const p = pose[h]; const lp = Math.hypot(p[0] - sx, p[1], p[2]) + 1e-5; const w = K.length > 1 ? (la * 0 + lerp(la, lc, .5)) : la; const u2 = K.length > 1 ? E(K[Math.min(i2 + 1, K.length - 1)].pe || K[Math.min(i2 + 1, K.length - 1)].e)(clamp((tt - K[i2].t) / ((K[Math.min(i2 + 1, K.length - 1)].t - K[i2].t) || 1))) : 0; const want = lerp(la, lc, u2); const g = lerp(1, want / lp, .75); pose[h] = [sx + (p[0] - sx) * g, p[1] * g, p[2] * g]; }
-    for (const h of ['lc', 'rc']) { const A = typeof pa[h] === 'string' ? HAND[pa[h]] : pa[h], C = typeof pc[h] === 'string' ? HAND[pc[h]] : pc[h]; pose[h] = mix(A, C, u); }
+    for (const h of ['lc', 'rc']) { const A = typeof pa[h] === 'string' ? HAND[pa[h]] : pa[h], C = typeof pc[h] === 'string' ? HAND[pc[h]] : pc[h]; const m = mix(A, C, u); pose[h] = Array.isArray(m) ? m.slice() : m; }
     const hq = new THREE.Quaternion(), hipW = V();
     for (const f of ['lf', 'rf']) { // feet: planted in the world, airborne in hip space, or cycling with the gait
       const res = (k, p) => { if (k.loco || p.air === 2) return { m: 'root', v: p[f] }; if (p.air === 1) return { m: 'hip', v: p[f] }; return { m: 'world', v: this.worldFoot(k, p, p[f]) }; };
