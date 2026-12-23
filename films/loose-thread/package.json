@@ -5,9 +5,14 @@
   "type": "module",
   "description": "LOOSE THREAD - an original animated short made with Blender (models) and three.js (animation, rendering)",
   "scripts": {
-    "models": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P blender/build_all.py",
+    "models": "python3 blender/build_all.py",
     "view": "node tools/server.mjs",
-    "render": "node tools/render.mjs"
+    "voice": "python3 audio/voice.py",
+    "cues": "node tools/chrome.mjs '/lab.html?m=cues' 100000",
+    "audio": "python3 audio/mix.py",
+    "render": "node tools/render.mjs",
+    "check": "python3 tools/qa.py",
+    "film": "python3 tools/assemble.py"
   },
   "dependencies": {
     "three": "0.188.0"

@@ -90,7 +90,7 @@ export class Renderer {
     this.fsMesh.frustumCulled = false; this.fsScene = new THREE.Scene(); this.fsScene.add(this.fsMesh);
     const sm = (n) => { const t = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); t.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); t.depthTexture.compareFunction = THREE.LessEqualCompare; t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.LinearFilter; return t; };
     this.keyRT = sm(2048); this.aoRT = sm(1536);
-    G.uKeyMap.value = this.keyRT.depthTexture; G.uAoMap.value = this.aoRT.depthTexture;
+    G.uKeyMap.value = this.keyRT.depthTexture; G.uAoMap.value = this.aoRT.depthTexture; for (const t of [this.keyRT, this.aoRT]) { r.setRenderTarget(t); r.clear(); } r.setRenderTarget(null);  // both maps must exist before the first draw, even for sets that use neither
     this.keyCam = new THREE.PerspectiveCamera(60, 1, .2, 60); this.keyOrtho = new THREE.OrthographicCamera(-8, 8, 8, -8, .1, 80); this.aoCam = new THREE.OrthographicCamera(-7, 7, 7, -7, .1, 40);
     this.depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.mirrorCam = new THREE.PerspectiveCamera();
