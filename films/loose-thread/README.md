@@ -19,7 +19,7 @@ Node, Python(numpy, scipy), ffmpeg, Chrome, Blender가 필요합니다. 순서�
 | `npm run audio` | 효과음, 배경음, 음악 합성 후 믹스 |
 | `npm run render` | 빠진 컷만 골라 1920×804로 렌더. 다시 뽑기: `node tools/render.mjs --force 컷이름` |
 | `npm run check` | 검은 화면, 멈춘 화면, 길이 오류 검사 |
-| `npm run film` | 자막과 소리를 합쳐 `out/loose-thread.mp4` 생성 |
+| `npm run film` | 자막과 소리를 합쳐 `out/loose-thread.mp4`(마스터)와 `out/loose-thread-web.mp4`(가벼운 공유용) 생성 |
 | `npm run view` | 브라우저에서 실시간으로 재생 |
 
 ## 구조
