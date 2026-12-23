@@ -121,7 +121,8 @@ export class Body {
     this.hair(dt); child('jaw', 'head', eul(this.jaw * 14, 0, 0, _q[1])); if (this.over) this.over(this);
     this.write();
   }
-  lookAt(target, w) { if (!(Math.abs(target.x + target.y + target.z) < 1e6)) return; const i = this.bi.head, n = this.bi.neck, c = this.bi.chest; const d = _v[0].copy(target).sub(this.P[i]).normalize().applyQuaternion(_q[2].copy(this.R[c]).invert()); let yaw = Math.atan2(d.x, d.z) / D2R, pit = -Math.asin(clamp(d.y, -1, 1)) / D2R; yaw = clamp(yaw, -78, 78); pit = clamp(pit, -42, 48);
+  /** what is behind the back is let go of, so the head never flips from one shoulder to the other */
+  lookAt(target, w) { if (!(Math.abs(target.x + target.y + target.z) < 1e6)) return; const i = this.bi.head, n = this.bi.neck, c = this.bi.chest; const d = _v[0].copy(target).sub(this.P[i]).normalize().applyQuaternion(_q[2].copy(this.R[c]).invert()); let yaw = Math.atan2(d.x, d.z) / D2R, pit = -Math.asin(clamp(d.y, -1, 1)) / D2R; w *= 1 - ss(92, 172, Math.abs(yaw)); yaw *= ss(.08, .34, Math.hypot(d.x, d.z)); yaw = clamp(yaw, -78, 78); pit = clamp(pit, -42, 48);
     const q = _q[3].copy(this.R[c]).multiply(eul(pit, yaw, 0, _q[4])); _q[5].copy(this.R[c]).slerp(q, .42); this.R[n].slerp(_q[5], w); this.P[i].copy(this.J.head).sub(this.J.neck).multiplyScalar(this.scale).applyQuaternion(this.R[n]).add(this.P[n]); this.R[i].slerp(q, w); }
   fingers(sd, sx, c) { if (typeof c === 'string') c = HAND[c]; const { P, R, bi, J } = this, S = this.scale; const hi = bi['hand' + sd]; const X = _v[1].copy(this.rest['fo' + sd]).normalize();
     for (let f = 0; f < 5; f++) { let prev = hi, a = c[f]; for (let i = 1; i <= 3; i++) { const nm = FING[f] + i + sd, b = bi[nm]; P[b].copy(J[nm]).sub(J[this.BN[prev]]).multiplyScalar(S).applyQuaternion(R[prev]).add(P[prev]); let q;

@@ -6,6 +6,8 @@ import { POSE } from './poses.js';
 
 const CH3 = ['hp', 'hr', 'sp', 'hd', 'sh', 'lp', 'rp', 'lw', 'rw', 'lk', 'rk'];
 const LAG = { hp: 0, hr: .012, sp: 0, hd: -.035, lh: -.010, rh: -.010 };
+/** A look moves by angle, not by position, so a glance from the hand to the skyline is a turn of the head and not a jump. Never faster than 420 degrees a second. */
+const gaze = (from, to, H, k, dt) => { const a = from.clone().sub(H), c = to.clone().sub(H), la = a.length(), lc = c.length(); if (!(la > 1e-3 && lc > 1e-3)) return to.clone(); a.divideScalar(la); c.divideScalar(lc); const ang = Math.acos(clamp(a.dot(c), -1, 1)); if (ang > 1e-4) { const x = a.clone().cross(c); if (x.lengthSq() < 1e-8) x.set(0, 1, 0); a.applyAxisAngle(x.normalize(), Math.min(ang * k, 7.4 * Math.max(0, dt))); } return a.multiplyScalar(lerp(la, lc, k)).add(H); };
 const mix = (a, b, u) => a.map((x, i) => lerp(x, b[i] ?? x, u));
 
 export class Actor {
@@ -61,7 +63,7 @@ export class Actor {
     this.aimNow = {};
     for (const p of this.aim) { const w = wt(p); if (w <= 0) continue; const T0 = val(p.target); if (!T0) continue; const T = T0.isVector3 ? T0.clone() : V(...T0); const sd = p.hand, sx = sd === 'L' ? 1 : -1; const yq = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), (r.yaw + pose.hr[1] + pose.sp[1]) * D2R); const shp = V(sx * .16 * s, (pose.hp[1] + (b.J.upArmL.y - b.J.hips.y) / b.k * Math.cos((pose.hr[0] + pose.sp[0] * .7) * D2R)) * s, Math.sin((pose.hr[0] + pose.sp[0] * .7) * D2R) * .42 * s).applyQuaternion(yq).add(V(r.x + 0, r.y, r.z)); if (b.P[b.bi['upArm' + sd]].lengthSq() > 0 && this.warm) shp.copy(b.P[b.bi['upArm' + sd]]);
       const d = T.clone().sub(shp).normalize(); const L = (b.rest['up' + sd].length() + b.rest['fo' + sd].length()) * b.scale * p.reach; const hp = shp.clone().addScaledVector(d, L); if (p.off) hp.add(V(...p.off).applyQuaternion(yq)); const kk = this.kickAt(t, sd); if (kk > .003) { hp.addScaledVector(d, -.060 * kk * s); hp.y += .030 * kk * s; T.y += T.distanceTo(hp) * .16 * kk; } const h = pose[sd === 'L' ? 'lh' : 'rh']; h.mix = { p: [hp.x, hp.y, hp.z], w: Math.max(w, h.mix?.w || 0) }; const q = aimQuat(b, sd, T.clone().sub(hp), p.up ? V(...p.up) : V(sx * -.12, 1, 0)); const ky = sd === 'L' ? 'lw' : 'rw'; pose[ky] = Object.assign(pose[ky].slice(), { q, q2: w }); this.aimNow[sd] = d; }
-    if (this.lookKeys) { const L = this.lookKeys; let j = 0; while (j < L.length - 1 && t >= L[j + 1][0]) j++; const cur = L[j], tg = val(cur[1]); const p = tg ? (tg.isVector3 ? tg.clone() : V(...tg)) : null; const w0 = cur[2] ?? (cur[1] ? 1 : 0); this.lw = this.lw ?? w0; const kk = dt > 0 ? 1 - Math.exp(-dt * (cur[3] || 11)) : 1; this.lw = lerp(this.lw, p ? w0 : 0, kk); if (p) { this.lp = this.lp ? this.lp.lerp(p, kk) : p; } b.look = this.lp || null; b.lookW = this.lp ? this.lw : 0; } else b.lookW = 0;
+    if (this.lookKeys) { const L = this.lookKeys; let j = 0; while (j < L.length - 1 && t >= L[j + 1][0]) j++; const cur = L[j], tg = val(cur[1]); const p = tg ? (tg.isVector3 ? tg.clone() : V(...tg)) : null; const w0 = cur[2] ?? (cur[1] ? 1 : 0); this.lw = this.lw ?? w0; const kk = dt > 0 ? 1 - Math.exp(-dt * (cur[3] || 11)) : this.warm ? 0 : 1; this.lw = lerp(this.lw, p ? w0 : 0, kk); if (p) { this.lp = this.lp && this.warm ? gaze(this.lp, p, b.P[b.bi.head], kk, dt) : p; } b.look = this.lp || null; b.lookW = this.lp ? this.lw : 0; } else b.lookW = 0;
     this.pose = pose; this.now = t; b.solve(r, pose, t, dt); this.warm = true;
     if (this.after) this.after(t, dt);
   }
