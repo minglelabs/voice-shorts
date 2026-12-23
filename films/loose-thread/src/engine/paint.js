@@ -20,6 +20,7 @@ const wrap = (body) => HEAD + `void paint(int mt, int pid, vec3 p, vec3 n, inout
 
 export const PAINT = {
   ravel: wrap(`
+  if(mt==3) base*=vec3(.50,.50,.57);
   vec3 red=vec3(.72,.030,.035);
   if(pid==2||pid==3||pid==4){ base*=1.+weaveTex(p,230.)*.25; }
   if(pid==2){
@@ -56,6 +57,7 @@ export const PAINT = {
   if(pid==9){ base*=1.-.35*ln(p.y-.018,.0012); }
   `),
   tailor: wrap(`
+  base*=.58;
   vec3 chalk=vec3(.10,.14,.34), blk=vec3(.03,.025,.03);
   if(pid==4||pid==6||pid==1){ base*=1.+weaveTex(p,210.)*.16; }
   if(pid==4){ if(isArm(p)){ float u=armU(p); float a=atan(n.z,n.y*.67+n.x*sx*.743); stitch(base,blk,(a-.7)*.045,u,34.); stitch(base,blk,u-.035,a*.06,34.); for(int i=0;i<4;i++){ float r=length(vec2(u-(.500-.016*float(i))*uArm.z,(a+1.9)*.045)); base=mix(base,vec3(.09,.05,.03),smoothstep(.0052,.0044,r)); } }

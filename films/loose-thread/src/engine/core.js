@@ -115,8 +115,8 @@ export class Renderer {
     // light shafts: a jittered march through the key light's shadow map + analytic halos for the small lights
     this.mVol = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: FS_VERT, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
-      uniforms: { ...G, tD: { value: this.sub?.depthTexture }, uInv: { value: new THREE.Matrix4() }, uJ: { value: 0 }, uVol: { value: new THREE.Vector4(.04, .5, 26, 1) }, uHalo: { value: .02 } },
-      fragmentShader: COMMON + `in vec2 vUv; out vec4 o; uniform sampler2D tD; uniform mat4 uInv; uniform float uJ; uniform vec4 uVol; uniform float uHalo;
+      uniforms: { ...G, tD: { value: this.sub?.depthTexture }, uInv: { value: new THREE.Matrix4() }, uJ: { value: 0 }, uVol: { value: new THREE.Vector4(.04, .5, 26, 1) }, uHalo: { value: .02 }, uK: { value: 1 } },
+      fragmentShader: COMMON + `in vec2 vUv; out vec4 o; uniform sampler2D tD; uniform mat4 uInv; uniform float uJ; uniform vec4 uVol; uniform float uHalo,uK;
       void main(){ float z=texture(tD,vUv).r; vec4 p=uInv*vec4(vUv*2.-1.,z*2.-1.,1.); vec3 wp=p.xyz/p.w; vec3 d=wp-uCamPos; float R=length(d); d/=R; R=min(R,uVol.z);
         vec3 c=vec3(0.); const int N=9; float dt=R/float(N); float j=fract(h21(gl_FragCoord.xy)+uJ);
         if(uVol.x>0.) for(int i=0;i<N;i++){ vec3 q=uCamPos+d*(float(i)+j)*dt; vec3 L; float a=keyAtt(q,L); if(a<=.001) continue; a*=keyShadowFast(q);
@@ -125,7 +125,7 @@ export class Renderer {
         if(uHalo>0.) for(int i=0;i<NL;i++){ vec4 P=uLP[i]; if(P.w<=0.) continue; vec3 q=uCamPos-P.xyz; float b=dot(d,q); float cc=dot(q,q)-b*b; float s=1./sqrt(max(cc,.004)); float l=s*(atan((R+b)*s)-atan(b*s));
           float w=1.; if(uLC[i].w>-1.5){ vec3 n=normalize(uCamPos+d*clamp(-b,0.,R)-P.xyz); w=smoothstep(uLC[i].w-.15,uLD[i].w,dot(n,uLD[i].xyz)); }
           c+=uLC[i].rgb*l*uHalo*w; }
-        o=vec4(c*uVol.w,1.); }`
+        o=vec4(c*uVol.w*uK,1.); }`
     });
     this.mDown = fsq(`uniform sampler2D t; uniform vec2 px; uniform float th; void main(){ vec3 s=vec3(0.); s+=texture(t,vUv).rgb*.25; 
       s+=(texture(t,vUv+px*vec2(1.,1.)).rgb+texture(t,vUv+px*vec2(-1.,1.)).rgb+texture(t,vUv+px*vec2(1.,-1.)).rgb+texture(t,vUv+px*vec2(-1.,-1.)).rgb)*.1875;
@@ -167,8 +167,9 @@ export class Renderer {
   }
 
   /** stage: { scene, camera, key, ao, lens, vol, reflY, evaluate(t) } */
+  chk(w) { if (!this.debug) return; const e = this.r.getContext().getError(); if (e && !(this._seen = this._seen || {})[w]) { this._seen[w] = 1; console.warn('GL', e, 'after', w); } }
   frame(stage, t, dt, N, target = null) {
-    const r = this.r, P = this;
+    const r = this.r, P = this; this.chk('start');
     r.setRenderTarget(this.acc); r.setClearColor(0x000000, 0); r.clear();
     const shutter = stage.shutter ?? .5;
     this.mAdd.uniforms.k.value = 1 / N;
@@ -177,7 +178,7 @@ export class Renderer {
       const u = (i + .5) / N;
       const ts = t + (u - .5) * dt * shutter;
       stage.evaluate(ts, i, N);
-      G.uTime.value = ts;
+      G.uTime.value = stage.time ?? ts;
       const cam = stage.camera;
       cam.updateMatrixWorld();
       const k = i + 1 + (seed % 7) * 3;
@@ -189,21 +190,21 @@ export class Renderer {
       G.uCamPos.value.setFromMatrixPosition(cam.matrixWorld);
       const pxAt1 = 2 * Math.tan(cam.fov * Math.PI / 360) / this.h * (this.h / 804);
       G.uPix.value.set(pxAt1 * 1.35, .0007, .016, 0);
-      this.shadowKey(stage, (k * R2[1]) % 1, (k * R2[0] + .37) % 1);
-      this.shadowAO(stage, halton(k, 2), halton(k, 3));
+      this.shadowKey(stage, (k * R2[1]) % 1, (k * R2[0] + .37) % 1); this.chk('key');
+      this.shadowAO(stage, halton(k, 2), halton(k, 3)); this.chk('ao');
       if (stage.reflY !== undefined && stage.reflY !== null) this.reflection(stage, cam);
       r.setRenderTarget(this.sub); r.setClearColor(stage.clear ?? 0x000000, 1); r.clear();
-      cam.layers.enableAll(); r.render(stage.scene, cam);
+      this.chk('refl'); cam.layers.enableAll(); r.render(stage.scene, cam); this.chk('main');
       const vol = stage.vol;
       if (vol) {
         const m = this.mVol.uniforms; m.tD.value = this.sub.depthTexture; m.uInv.value.copy(cam.projectionMatrix).multiply(cam.matrixWorldInverse).invert(); m.uJ.value = (i * .61803) % 1;
         m.uVol.value.set(vol.density ?? .04, vol.noise ?? .5, vol.range ?? 26, vol.gain ?? 1); m.uHalo.value = vol.halo ?? .02;
-        this.fs(this.mVol, this.sub);
+        m.uK.value = 1 / N; this.fs(this.mVol, this.acc);
       }
-      this.mAdd.uniforms.t.value = this.sub.texture; this.fs(this.mAdd, this.acc);
+      this.mAdd.uniforms.t.value = this.sub.texture; this.fs(this.mAdd, this.acc); this.chk('add');
       this.unjitter(cam);
     }
-    this.finish(stage, seed, N, target);
+    this.finish(stage, seed, N, target); this.chk('finish');
   }
   jitterCamera(cam, jx, jy, lx, ly, focus) {
     cam.updateProjectionMatrix();
@@ -226,10 +227,10 @@ export class Renderer {
     const swapped = [];
     scene.traverseVisible(o => {
       if (!o.isMesh || !o.layers.test(cam.layers)) return;
-      swapped.push(o, o.material); o.material = o.userData.depthMat || this.depthMat;
+      swapped.push(o, o.material, o.geometry); o.material = o.userData.depthMat || (o.isInstancedMesh ? this.depthInst || (this.depthInst = this.depthMat.clone()) : this.depthMat); if (o.userData.lowGeo) o.geometry = o.userData.lowGeo;
     });
     r.setRenderTarget(rt); r.clear(); r.render(scene, cam);
-    for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
+    for (let i = 0; i < swapped.length; i += 3) { swapped[i].material = swapped[i + 1]; swapped[i].geometry = swapped[i + 2]; }
   }
   shadowKey(stage, a, b) {
     const k = stage.key; if (!k) return;
@@ -263,11 +264,11 @@ export class Renderer {
     // oblique near plane at the floor
     const pl = new THREE.Plane(V(0, 1, 0), -y - .004).applyMatrix4(m.matrixWorldInverse); const cp = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant); const e = m.projectionMatrix.elements; const q = new THREE.Vector4((Math.sign(cp.x) + e[8]) / e[0], (Math.sign(cp.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); cp.multiplyScalar(2 / cp.dot(q)); e[2] = cp.x; e[6] = cp.y; e[10] = cp.z + 1; e[14] = cp.w;
     m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
-    const keep = G.uReflAmt.value, cp0 = G.uCamPos.value.clone(); G.uReflAmt.value = 0; G.uCamPos.value.setFromMatrixPosition(m.matrixWorld);
+    G.uRefl.value = this.black || (this.black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)); this.black.needsUpdate = !this._bk; this._bk = true; const keep = G.uReflAmt.value, cp0 = G.uCamPos.value.clone(); G.uReflAmt.value = 0; G.uCamPos.value.setFromMatrixPosition(m.matrixWorld);
     m.layers.enableAll(); m.layers.disable(L_NOREFL);
     const hide = []; stage.scene.traverseVisible(o => { if (o.userData.noRefl) hide.push(o); }); hide.forEach(o => o.visible = false);
     this.r.setRenderTarget(this.refl); this.r.setClearColor(stage.clear ?? 0, 1); this.r.clear(); this.r.render(stage.scene, m); hide.forEach(o => o.visible = true);
-    G.uReflAmt.value = keep; G.uCamPos.value.copy(cp0); this._reflFlip = true;
+    G.uRefl.value = this.refl.texture; G.uReflAmt.value = keep; G.uCamPos.value.copy(cp0); this._reflFlip = true;
   }
   finish(stage, seed, N, target) {
     const cam = stage.camera, lens = stage.lens || {}; let src = this.acc.texture;

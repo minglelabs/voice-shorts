@@ -1,0 +1,22 @@
+// Costumes and props for each member of the cast.
+import * as THREE from 'three';
+import { skirt, tail } from '../engine/cloth.js';
+import { V, Q, D2R, frameQuat, rng, fbm1 } from '../engine/math.js';
+import { prop } from '../engine/kit.js';
+export const COL = { coat: 0x262b4d, red: 0xd4232c, ivory: 0xb9b19e };
+export async function ravel(w, o = {}) { const a = await w.body('ravel', { name: 'ravel', face: 'ravel', seed: 2, ...o }); const b = a.b, ch = { uChar: b.u.uChar, uSelfWeave: b.u.uSelfWeave };
+  a.coat = w.cloth(skirt(b, { len: .74, color: COL.coat, lining: 0x8f1a22, ...ch, wind: o.wind }), a); a.tailA = w.cloth(tail(b, 'chest', [.02, 1.47, -.115], { len: o.tail ?? 1.25, color: COL.red, ...ch, wind: o.wind }), a); a.tailB = w.cloth(tail(b, 'chest', [-.06, 1.46, -.110], { len: (o.tail ?? 1.25) * .8, w: .15, color: 0xb81c26, ...ch, wind: o.wind }), a); if (o.guns) { a.gunR = w.give(a, 'R', 'pistol'); a.gunL = w.give(a, 'L', 'pistol'); } return a; }
+export async function joon(w, o = {}) { const a = await w.body('joon', { name: 'joon', face: 'joon', seed: 5, ...o }); return a; }
+/** the loose thread at his cuff */
+export function cuffThread(w, a, o = {}) { const sd = o.hand || 'L', b = a.b; const h = b.J['hand' + sd], f = b.J['foreArm' + sd]; const p = h.clone().lerp(f, .10); return w.cloth(tail(b, 'hand' + sd, [p.x, p.y - .015, p.z], { len: o.len ?? .30, w: .0065, cols: 2, rows: 14, color: 0xff2a2a, lining: 0xff2a2a, spec: .2, bend: .02, drag: 2.4, pinch: 1, outline: .4, when: o.when, colliders: () => [] }), a); }
+export async function tailor(w, o = {}) { const a = await w.body('tailor', { name: 'tailor', face: 'tailor', seed: 9, ...o }); a.coat = w.cloth(skirt(a.b, { len: .62, gap: 70, color: COL.ivory, lining: 0x8f1d26, uChar: a.b.u.uChar, uSelfWeave: a.b.u.uSelfWeave, wind: o.wind }), a); if (o.blades) { a.bladeR = w.give(a, 'R', 'bladeA'); a.bladeL = w.give(a, 'L', 'bladeB'); } return a; }
+export async function dummy(w, i, o = {}) { const cols = [0x4a5238, 0x565c3c, 0x3f4a3c, 0x5a5136]; const a = await w.body('dummy', { name: 'd' + i, seed: i * 3 + 1, ...o }); a.coat = w.cloth(skirt(a.b, { len: .42, gap: 8, color: cols[i % 4], lining: 0x23261a, spec: .3, cols: 15, rows: 6, uChar: a.b.u.uChar, wind: o.wind }), a); if (o.gun !== null) a.gun = w.give(a, 'R', o.gun || 'smg'); return a; }
+export async function mother(w, o = {}) { const a = await w.body('mother', { name: 'mother', face: 'mother', seed: 4, ...o }); a.skirt = w.cloth(skirt(a.b, { len: .60, closed: true, cols: 18, flare: .22, color: 0x7a5a48 }), a); return a; }
+export async function baby(w, o = {}) { const a = await w.body('baby', { name: 'baby', face: 'baby', faceRes: 512, seed: 1.3, ...o }); a.idle = .4; a.k(0, [0, 0], 0, { lh: [.10, .02, .16], rh: [-.10, .0, .15], lc: 'cup', rc: 'cup' }); return a; }
+/** hold a child against someone's chest */
+export const inArms = (carrier, o = {}) => (t) => { const b = carrier.b, R = b.R[b.bi.chest]; const up = V(...(o.up || [.80, .52, .16])).normalize().applyQuaternion(R), fc = V(...(o.face || [-.35, .62, -.40])).normalize().applyQuaternion(R); const q = frameQuat(V(0, 1, 0), V(0, 0, 1), up, fc); const c = b.w('chest', V(...(o.at || [-.115, .045, .235])).multiplyScalar(b.k)); return { p: c, q }; };
+export const CRADLE = { lh: [.02, -.10, .24], rh: [-.03, -.34, .27], lp: [1, -.7, -.1], rp: [-1, -.7, -.1], lw: [20, -40, 0], rw: [30, -30, 0], lc: 'cup', rc: 'cup' };
+const TINT = [[0x5d6b80, 0x2f3745, 0x20222b], [0x8b4a3c, 0x35363f, 0x241d1c], [0x4f6b58, 0x3c3a33, 0x23241f], [0xa88a55, 0x3a3f52, 0x2a2420], [0x3f4a78, 0x2b2c33, 0x1c1c22], [0x8a8f98, 0x474b57, 0x25262c], [0x6d4a6e, 0x2f2b3a, 0x211d28], [0xb5653a, 0x3b4048, 0x22242a]], SKIN = [0xe2ad87, 0xc98a5e, 0x8d5a3a, 0xf0c3a0, 0x6b4028, 0xd9a074];
+export async function extra(w, type, i, o = {}) { const r = rng(i * 17 + 3); const T = TINT[Math.floor(r() * TINT.length)]; const a = await w.body(type, { name: 'x' + i, face: 'crowd', faceRes: 256, seed: i * 1.7 + .3, tintA: T[0], tintB: T[1], tintC: T[2], skin: SKIN[Math.floor(r() * SKIN.length)], pat: [Math.floor(r() * 4), 1, 0, r() * 9], scale: .95 + r() * .10, ...o }); return a; }
+/** applause, a little out of step with everybody else */
+export const clap = (seed, rate = 4.2) => (t) => { const x = .5 + .5 * Math.sin(t * rate * 6.283 * (1 + .12 * Math.sin(seed * 7)) + seed * 5); const g = .05 + .115 * Math.pow(x, 1.5); return { lh: [g, -.12 + .02 * Math.sin(seed), .33], rh: [-g, -.12, .33], lp: [.8, -.7, -.1], rp: [-.8, -.7, -.1], lc: 'flat', rc: 'flat' }; };

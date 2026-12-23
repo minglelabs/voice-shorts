@@ -14,10 +14,14 @@ export async function loadBody(name) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true)); g.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(mat, 4)); g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.boundingSphere = new THREE.Sphere(V(), 1e6);
-    return { meta, geo: g };
+    return { meta, geo: g, lods: [g, null, null] };
   })();
   cache.set(name, p); return p;
 }
+
+/** Lighter index buffers over the same vertices: snap vertices to a grid and drop triangles that collapse. */
+const CELL = [0, .010, .022];
+export function lodGeo(data, l) { if (data.lods[l]) return data.lods[l]; const g = data.geo, P = g.attributes.position.array, M = g.attributes.aMat.array, I = g.index.array, n = P.length / 3, map = new Map(), rep = new Uint32Array(n), c = CELL[l] * (data.meta.headK || 1); for (let i = 0; i < n; i++) { const k = ((Math.round(P[i * 3] / c) + 512) * 1048576 + (Math.round(P[i * 3 + 1] / c) + 64) * 1024 + (Math.round(P[i * 3 + 2] / c) + 512)) * 32 + (M[i * 4 + 2] & 31); let r = map.get(k); if (r === undefined) { map.set(k, i); r = i; } rep[i] = r; } const out = []; for (let i = 0; i < I.length; i += 3) { const a = rep[I[i]], b = rep[I[i + 1]], d = rep[I[i + 2]]; if (a !== b && b !== d && a !== d) out.push(a, b, d); } const q = new THREE.BufferGeometry(); for (const k in g.attributes) q.setAttribute(k, g.attributes[k]); q.setIndex(new THREE.BufferAttribute(new Uint32Array(out), 1)); q.boundingSphere = g.boundingSphere; return data.lods[l] = q; }
 
 const FING = ['thumb', 'index', 'middle', 'ring', 'pinky'];
 export const HAND = { // curls per finger (thumb, index, middle, ring, pinky), degrees per joint
@@ -70,6 +74,7 @@ export class Body {
   }
   w(name, off, out = V()) { const i = this.bi[name]; out.copy(this.P[i]); if (off) out.add(_v[13].copy(off).multiplyScalar(this.scale).applyQuaternion(this.R[i])); return out; }
   bonePoint(name, rest, out = V()) { const i = this.bi[name]; return out.copy(rest).sub(this.J[name]).multiplyScalar(this.scale).applyQuaternion(this.R[i]).add(this.P[i]); }
+  lod(l) { if (l === this._lod) return; this._lod = l; const g = lodGeo(this.data, l); this.mesh.geometry = g; this.edge.geometry = g; this.mesh.userData.lowGeo = lodGeo(this.data, Math.max(1, l)); }
   set visible(v) { this.group.visible = v; } get visible() { return this.group.visible; }
 
   /** Blend two resolved poses: limb targets are compared in world space so planted feet stay planted. */

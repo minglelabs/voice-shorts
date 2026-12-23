@@ -217,7 +217,7 @@ void main(){
   c+=em;
   c=mix(c,vec3(1.6,1.45,1.3),uChar.x);
   c*=uChar.w;
-  if(wm>0.||edge>0.){ vec3 wv=weaveLook(vR,vRN,v,n,46.); c=mix(c,wv,wm); c+=vec3(1.,.42,.12)*edge*2.4; }
+  if(wm>0.||edge>0.){ vec3 wv=weaveLook(vR,vRN,v,n,46.); c=mix(c,wv,wm); c+=vec3(1.,.42,.12)*edge*.55; }
   oC=vec4(fogApply(c,vW),1.);
 }`;
 
@@ -293,7 +293,7 @@ void main(){
     c=mix(c,r,clamp(refl*fr*uReflAmt,0.,.92));
   }
   c+=em;
-  if(wm>0.||edge>0.){ vec3 wv=weaveLook(vW,normalize(vN),v,n,11.); c=mix(c,wv*.62,wm); c+=vec3(1.,.42,.12)*edge*2.0; if(wm>.5) alpha=max(alpha,.0); }
+  if(wm>0.||edge>0.){ vec3 wv=weaveLook(vW,normalize(vN),v,n,11.); c=mix(c,wv*.62,wm); c+=vec3(1.,.42,.12)*edge*.42; if(wm>.5) alpha=max(alpha,.0); }
   oC=vec4(fogApply(c,vW),alpha);
 }`;
 

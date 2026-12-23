@@ -82,4 +82,4 @@ if __name__ == '__main__':
     if os.path.exists(mp):
         from kokoro_voice import make; KOKORO = make(os.path.dirname(mp))
     with ThreadPoolExecutor(4) as ex: R = dict(ex.map(one, LINES))
-    json.dump(R, open(f'{OUT}/lines.json', 'w')); print('engine', 'kokoro' if 'KOKORO' in globals() else 'macOS', len(R), 'lines', round(sum(v['dur'] for v in R.values()), 1), 's'); print(' '.join(f"{k}:{v['dur']}" for k, v in R.items()))
+    json.dump(R, open(os.path.join(HERE, 'lines.json'), 'w')); print('engine', 'kokoro' if 'KOKORO' in globals() else 'macOS', len(R), 'lines', round(sum(v['dur'] for v in R.values()), 1), 's'); print(' '.join(f"{k}:{v['dur']}" for k, v in R.items()))

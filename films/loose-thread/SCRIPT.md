@@ -4,13 +4,15 @@ An original animated short. About 6-7 minutes, 24 fps, 2.39:1.
 
 ## The world
 
-**The Weave.** A machine called the Loom spins a world out of thread, and everyone inside it is asleep.
+**The Weave.** A machine called the Loom sews every life before it is lived: where you stand, whom you meet, when you look away.
+Together those lives make one enormous cloth, and the cloth does not like holes.
 When the Weave shows itself, surfaces turn into running red and gold thread on black.
+Now and then somebody does a thing the pattern has no stitch for. That is a loose thread. You can pull on it.
 Things in the Weave do not bleed. They come undone: people lose red thread, the Loom's puppets lose stuffing and white thread.
 
 | Character | Look | Role |
 |---|---|---|
-| **RAVEL** | Brown skin, silver hair, indigo coat with red running-stitch, two long red scarf tails, twin pistols fed by thread spools | A ripper. She opens seams and pulls people out |
+| **RAVEL** | Brown skin, silver hair, indigo coat with red running-stitch, two long red scarf tails, twin pistols fed by thread spools | A ripper. She finds loose threads and pulls people out of the pattern |
 | **JOON** | Early twenties, Korean, black hair, ochre hoodie, denim jacket, white sneakers | A fictional student who jumps when everyone else stands still |
 | **THE TAILOR** | 2.1 m tall, ivory three-piece suit with basting stitches, porcelain face with one long seam, yellow measuring tape, silver thimbles, giant shears that split into two blades | The Loom's mender. He wears people |
 | **DUMMIES** | Dressmaker's mannequins in wet olive raincoats, linen heads, brass joints | The Tailor's errand boys |
@@ -46,7 +48,7 @@ The brake gives. The stroller rolls, tips, and is gone over the edge. A small ye
 
 Two hundred people. Nobody moves. The rails begin to sing. Two lights in the tunnel.
 
-> HEDDLE: Ravel, don't. Break cover, and he'll find you.
+> HEDDLE: Ravel, don't. This one is in the pattern. Touch it, and he'll find you.
 
 Her hand opens and closes. Then somebody runs *past* her.
 
@@ -78,19 +80,20 @@ Rain, neon, a basement full of people: band, dancers, a bartender throwing bottl
 > JOON: Anyone would have.
 > RAVEL: Two hundred people were standing there. Nobody did.
 > JOON: Who are you?
-> RAVEL: My name is Ravel. And none of this is real.
+> RAVEL: Ravel. I pull people out of the pattern.
 
 She plucks the air like a string. The room stops. A ripple runs out from her finger, and everything it touches turns to thread:
 the dancers, the bottles, the rain outside.
 
-> RAVEL: It's called the Weave. Every thread of it was spun to keep us asleep.
-> RAVEL: Today you pulled one child off the tracks. Out there, billions are still lying on them.
+> RAVEL: Every life in here is sewn before it starts. Where you stand. When you look away.
+> RAVEL: This morning, the pattern said a child would die. And you tore it.
+> RAVEL: There are millions more like him. Help me tear them loose.
 
 The room comes back. She sets a pair of brass snips on the bar and lifts the thread hanging from his torn cuff.
 
-> RAVEL: Pull it, and you wake up. Cut it, and you go home, and forget my face.
+> RAVEL: Pull it, and you come with me. Cut it, and you go home, and forget my face.
 > JOON: Will it hurt?
-> RAVEL: Being born always does.
+> RAVEL: Coming loose always does.
 
 His fingers close on the thread. The glasses start to tremble.
 
