@@ -22,7 +22,7 @@ export const G = {   // uniforms shared by reference across every material
   uWeave: { value: new THREE.Vector4(0, 0, 0, 0) }, uWeaveB: { value: new THREE.Vector4(0, .5, 0, 0) },
   uWet: { value: 0 }, uFlash: { value: new THREE.Vector4(1, .8, .5, 0) },
   uPix: { value: new THREE.Vector4(.001, .0006, .012, 0) },
-  uRefl: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uReflAmt: { value: 1 },
+  uSub: { value: 0 }, uRefl: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uReflAmt: { value: 1 },
 };
 
 const envCache = new Map();
@@ -175,6 +175,7 @@ export class Renderer {
     this.mAdd.uniforms.k.value = 1 / N;
     const seed = Math.floor(t * 24 + .5);
     for (let i = 0; i < N; i++) {
+      G.uSub.value = i;
       const u = (i + .5) / N;
       const ts = t + (u - .5) * dt * shutter;
       stage.evaluate(ts, i, N);

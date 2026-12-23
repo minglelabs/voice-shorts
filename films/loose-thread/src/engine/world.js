@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { G, NL, L_AO, L_KEY } from './core.js';
 import { V, clamp, lerp, ss, D2R, fbm1, curve, path, E } from './math.js';
-import { FX, Strings } from './fx.js';
+import { FX, Strings, Curls } from './fx.js';
 import { Body, loadBody, gripMatrix } from './rig.js';
 import { Actor } from './actor.js';
 import { Face } from './face.js';
@@ -17,6 +17,7 @@ export class World {
   give(actor, sd, name, grip = {}, o = {}) { const m = typeof name === 'string' ? prop(name, o) : name; m.traverse(x => { x.frustumCulled = false; }); actor.b.hold(m, 'hand' + sd, gripMatrix(actor.b, sd, grip)); return m; }
   /** a bundle of threads redrawn every sub-frame: fn(t) -> [{ a, b, w, sag, c, wob, glow }] */
   strings(fn, max = 200) { const s = new Strings(max); this.scene.add(s.mesh); this.tick((t) => s.set(fn(t, this) || [])); return s; }
+  curls(fn, max = 400) { const s = new Curls(max); this.scene.add(s.mesh); this.tick((t) => s.set(fn(t, this) || [])); return s; }
   tick(f) { this.ticks.push(f); return this; }
   /** light: { p:[x,y,z]|fn, c:[r,g,b], r, k|fn(t), dir, cone, soft } */
   light(o) { this.lights.push(o); return o; }

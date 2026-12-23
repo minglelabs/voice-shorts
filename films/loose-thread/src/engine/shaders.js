@@ -274,7 +274,7 @@ void main(){
 export const ENV_FRAG = (body) => COMMON + LIGHTS + /* glsl */`
 in vec3 vW, vN, vL, vLN, vC; in vec2 vUv; in float vS;
 uniform vec3 uColor, uColor2, uEmis; uniform vec4 uPar, uPar2; uniform sampler2D uTex; uniform float uOutline;
-uniform sampler2D uRefl; uniform vec2 uRes; uniform float uReflAmt;
+uniform sampler2D uRefl; uniform vec2 uRes; uniform float uReflAmt, uSub;
 out vec4 oC;
 float ln(float d, float w){ float a=fwidth(d); return 1.-smoothstep(w-a,w+a,abs(d)); }
 void surf(inout vec3 base, inout vec3 n, inout float spec, inout float gloss, inout vec3 em, inout float refl, inout float alpha, inout float ao){
