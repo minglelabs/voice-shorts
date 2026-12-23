@@ -91,6 +91,12 @@ export const PAINT = {
   if(pid==1||pid==2){ vec2 q=vec2(atan(p.x,p.z)*.10,p.y)*22.; vec2 id=floor(q), f=fract(q); float r=h21(id); vec3 a=vec3(.80,.47,.04), b=vec3(.86,.66,.28), c=vec3(.72,.24,.09), d=vec3(.23,.40,.50); base=r<.42?a:(r<.66?b:(r<.85?c:d)); if(r>.5){ base*=.85+.3*step(.5,fract((f.x+f.y)*4.)); } vec2 e=min(f,1.-f); float g=min(e.x,e.y); base*=mix(.55,1.,smoothstep(.0,.05,g)); float s=smoothstep(.022,.008,abs(g-.09))*step(fract((f.x+f.y)*9.),.6); base=mix(base,vec3(.95,.9,.78),s); }
   if(pid==4){ base*=.85+.3*step(.5,fract(armU(p)*90.)); }
   `),
+  mannequin: wrap(`
+  base=vec3(.50,.455,.375); spec=.04; base*=1.+weaveTex(p,170.)*.30; base*=.80+.34*fbm3(p*6.); vec3 rd=vec3(.40,.02,.03); vec3 h=(p-uHead)/uHeadK;
+  if(p.y>uHead.y-.13){ seam(base,h.x,.0016); stitch(base,rd,h.x-.006,p.y,70.); if(h.z>0.) seam(base,h.y-.010,.0012); }
+  else if(isArm(p)){ float u=armU(p); seam(base,u-.25*uArm.z,.0018); stitch(base,rd,u-.25*uArm.z-.007,atan(n.z,n.y)*.05,60.); seam(base,u-.46*uArm.z,.0018); }
+  else { seam(base,p.x,.0018); if(front) stitch(base,rd,p.x-.008,p.y,40.); seam(base,Y-1.0,.0018); seam(base,Y-1.33,.0014); }
+  `),
   crowd: wrap(`
   int tn=int(vMat.w+.5); vec3 T=tn==1?uTintA:tn==2?uTintB:uTintC;
   if(tn>0){ base=T; if(tn==1){ int k=int(uPat.x+.5); vec2 q=vec2(atan(p.x,p.z)*.17,p.y)*uPat.y; if(isArm(p)) q=vec2(armU(p),atan(n.z,n.y)*.05)*uPat.y;

@@ -61,10 +61,10 @@ export class Body {
     this.tex = new Float32Array(this.n * 16); const t = this.boneTex = new THREE.DataTexture(this.tex, this.n * 4, 1, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true;
     const u = this.u = {
       uBones: { value: t }, uScale: { value: 1 }, uOutline: { value: 0 }, uInk: { value: new THREE.Color(o.ink ?? 0x07060c) }, uTintA: { value: new THREE.Color(o.tintA ?? 0x445066) }, uTintB: { value: new THREE.Color(o.tintB ?? 0x333a48) }, uTintC: { value: new THREE.Color(o.tintC ?? 0x22242c) }, uPat: { value: new THREE.Vector4(...(o.pat || [0, 1, 0, 0])) },
-      uHead: { value: V(...M.headCenter) }, uHeadK: { value: M.headK }, uFace: { value: null }, uHasFace: { value: 0 }, uChar: { value: new THREE.Vector4(0, 0, 0, 1) }, uSeam: { value: new THREE.Vector4(0, 0, 0, 0) }, uOwnRim: { value: V(...(o.rim || [0, 0, 0])) }, uSelfWeave: { value: 0 }, uLoose: { value: 0 },
+      uHead: { value: V(...M.headCenter) }, uHeadK: { value: M.headK }, uFace: { value: null }, uHasFace: { value: 0 }, uChar: { value: new THREE.Vector4(0, 0, 0, 1) }, uSeam: { value: new THREE.Vector4(0, 0, 0, 0) }, uPart: { value: new THREE.Vector4(0, 0, 0, 0) }, uOwnRim: { value: V(...(o.rim || [0, 0, 0])) }, uSelfWeave: { value: 0 }, uLoose: { value: 0 },
       uYn: { value: new THREE.Vector2(this.J.hips.y, (this.J.head.y - this.J.hips.y) / .56) }, uArm: { value: new THREE.Vector4(this.J.upArmL.x, this.J.upArmL.y, (this.J.handL.distanceTo(this.J.upArmL)) / .4984, 0) }, uSkin: { value: new THREE.Color(o.skin ?? 0xa8683f) },
     };
-    const paint = PAINT[M.name] || PAINT.crowd;
+    const paint = PAINT[o.paint] || PAINT[M.name] || PAINT.crowd;
     this.mat = charMat(paint, u); this.inkMat = charMat(paint, { ...u, uOutline: { value: o.outline ?? 1 } }, { side: THREE.BackSide });
     this.group = new THREE.Group(); const m = this.mesh = new THREE.Mesh(data.geo, this.mat); m.frustumCulled = false; m.layers.enable(L_AO); m.layers.enable(L_KEY); m.userData.depthMat = depthCharMat(u.uBones);
     const e = this.edge = new THREE.Mesh(data.geo, this.inkMat); e.frustumCulled = false; this.group.add(m, e);

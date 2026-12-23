@@ -161,7 +161,8 @@ uniform vec3 uTintA, uTintB, uTintC; uniform vec4 uPat; // pattern, scale, -, se
 uniform vec3 uHead; uniform float uHeadK; uniform sampler2D uFace; uniform float uHasFace;
 uniform float uOutline; uniform vec3 uInk;
 uniform vec4 uChar;   // hit flash, dissolve, wetness, dim
-uniform vec4 uSeam;   // seam progress etc
+uniform vec4 uSeam;   // unravel front: signed height fraction, body height
+uniform vec4 uPart;   // keep (w>0) or remove (w<0) what lies beyond a plane across the left forearm
 uniform vec3 uOwnRim;
 uniform float uSelfWeave,uLoose;
 out vec4 oC;
@@ -179,6 +180,8 @@ void main(){
     if(k<uChar.y) discard;
     float e2=smoothstep(uChar.y+.10,uChar.y,k); em+=vec3(1.,.82,.55)*e2*1.6;
   }
+  if(uPart.w!=0.){ bool b=dot(vR.xy,uPart.xy)+.005*sin(vR.z*190.)+.004*sin(vR.z*83.+vR.y*120.)>uPart.z&&vR.x>abs(uPart.w); if(uPart.w>0.?!b:b) discard; }
+  if(uSeam.x!=0.){ float h=vR.y/uSeam.y+.005*sin(atan(vR.x,vR.z)*2.+vR.y*9.), f=abs(uSeam.x); if(uSeam.x>0.?h<f:h>f) discard; em+=vec3(1.,.82,.55)*smoothstep(.014,0.,abs(h-f))*1.3; }
   if(uChar.y<0.){ // only the hem is going: rows drop from the bottom edge of a skirt upwards
     float q=1.-vR.y/3., row=floor(vR.y*26.); float k=q/(.35+1.25*vn2(vec2(row*.61,vR.x*2.6)));
     if(k<-uChar.y) discard;

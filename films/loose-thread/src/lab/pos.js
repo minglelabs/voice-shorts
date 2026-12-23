@@ -1,0 +1,3 @@
+// Prints world positions: ?m=pos&s=midnight&t=38.5,40&q=ravel.handL,joon.handL
+import { timeline } from '../film.js';
+export default async function (cv, q, say) { const n = q.get('s'); const tl = await timeline([n]); const W = Object.values(await tl.mods[n].build(tl.L, tl))[0]; for (const t of q.get('t').split(',').map(Number)) { W.reset(); W.now = t; for (let i = 24; i >= 0; i--) W.update(t - i / 48); await say(t + '  ' + q.get('q').split(',').map(k => { const [a, b] = k.split('.'); const B = W.get(a).b, p = B.P[B.bi[b]]; return `${k} ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}`; }).join(' | ')); } }
